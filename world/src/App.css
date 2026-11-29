@@ -1324,6 +1324,25 @@ header .app-tagline {
   transform: none;
 }
 
+.avatar-tooltip.tooltip-side {
+  top: 50%;
+  bottom: auto;
+  min-width: 0;
+  transform: translateY(-50%);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.avatar-tooltip.tooltip-side.tooltip-left {
+  right: calc(100% + 8px);
+  left: auto;
+}
+
+.avatar-tooltip.tooltip-side.tooltip-right {
+  left: calc(100% + 8px);
+  right: auto;
+}
+
 .tooltip-row {
   display: flex;
   align-items: center;
@@ -1653,7 +1672,7 @@ header .app-tagline {
   flex-wrap: nowrap;
   gap: 8px;
   width: auto;
-  margin-bottom: 12px;
+  margin-bottom: 0;
 }
 
 .avatar-picker-wrap {
@@ -1679,7 +1698,7 @@ header .app-tagline {
 }
 
 .avatar-update-button {
-  margin: 0;
+  margin: 0 0 0 auto;
   min-width: 70px;
   padding-right: 8px;
   padding-left: 8px;
@@ -2142,6 +2161,12 @@ header .app-tagline {
   background: rgba(245, 249, 255, 0.8);
   padding: 10px;
   margin-top: 2px;
+}
+
+.profile-avatar-section-card {
+  padding-top: 6px;
+  padding-bottom: 6px;
+  margin-bottom: 8px;
 }
 
 .profile-status-section-card {

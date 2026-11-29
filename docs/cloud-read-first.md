@@ -17,7 +17,7 @@ Recent journal:
 - Keep SQLite as default in cloud and local.
 - Default upgrade policy: preserve existing cloud SQLite data for all non-schema releases.
 - Schema-change policy: only recreate DB schema/data when explicitly planned for a breaking schema reset.
-- After a verified deployment, retain two versioned release archives: the running release and the previously running release for rollback. Remove only older `virtual-reading-world-v<version>.tar.gz` files from `/home/whope2/`; never remove database backups or application data as part of archive cleanup.
+- After a verified deployment, retain the five newest versioned release archives: the running release and four older releases for rollback. If fewer than five exist, retain all. Remove only older `virtual-reading-world-v<version>.tar.gz` release archives from `/home/whope2/`; never remove database backups or application data as part of archive cleanup.
 - The nginx app route must support both URLs by redirecting:
    - `/virtualreadingworld` -> `/virtualreadingworld/`
 
@@ -61,7 +61,7 @@ Use this decision rule before every deployment:
    - `curl -s http://127.0.0.1:4000/health`
    - `curl -I https://readingisalifestyle.com/virtualreadingworld/`
    - `curl -s https://readingisalifestyle.com/api/active-reader-limit`
-8. Once all checks succeed, inspect `/home/whope2/` and remove only older versioned release tarballs, keeping the verified running release and the release recorded before extraction. If verification fails, keep rollback archives. Check available disk space before uploading and after cleanup; if there is insufficient space for deployment, pause and agree on a recovery plan.
+8. Once all checks succeed, retain the five newest versioned release archives in `/home/whope2/`: the verified running release and four older rollback releases. If fewer than five exist, retain all. Remove only older `virtual-reading-world-v<version>.tar.gz` files; do not remove database backups, application data, temporary artifacts with other names, or unrelated files. If verification fails or a rollback archive is missing, preserve available archives and resolve the rollback plan before cleanup. Check available disk space before uploading and after cleanup; if there is insufficient space to deploy safely, pause and agree on a recovery plan.
 9. Ask for confirmation before committing and pushing changes to GitHub.
 
 ## Schema-change reset procedure (destructive, opt-in only)

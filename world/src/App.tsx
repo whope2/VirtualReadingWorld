@@ -138,8 +138,10 @@ type ProfileBookDraft = {
 };
 
 type TooltipPlacement = {
-  vertical: 'top' | 'bottom';
+  vertical: 'top' | 'bottom' | 'side';
   horizontal: 'left' | 'center' | 'right';
+  maxWidth?: number;
+  maxHeight?: number;
 };
 
 type AnnouncementPayload = {
@@ -243,17 +245,33 @@ function isReaderBetweenBooks(reader: Pick<Profile, 'currentBookIndex' | 'curren
 function getTooltipPlacement(
   position: { x: number; y: number },
   sceneWidth: number,
+  sceneHeight: number,
   tooltipHeight = 0,
+  tooltipWidth = 0,
 ): TooltipPlacement {
   const horizontalEdgeThreshold = 80;
-  const topEdgeThreshold = Math.max(92, tooltipHeight + 12);
-
-  const nearTop = position.y < topEdgeThreshold;
   const nearLeft = position.x < horizontalEdgeThreshold;
   const nearRight = sceneWidth - (position.x + AVATAR_SIZE) < horizontalEdgeThreshold;
+  const spaceAbove = position.y;
+  const spaceBelow = sceneHeight - (position.y + AVATAR_SIZE);
+  const fitsAbove = spaceAbove >= tooltipHeight + 8;
+  const fitsBelow = spaceBelow >= tooltipHeight + 8;
+
+  if (!fitsAbove && !fitsBelow && tooltipHeight > 0) {
+    const spaceLeft = position.x;
+    const spaceRight = sceneWidth - (position.x + AVATAR_SIZE);
+    const horizontal = spaceRight >= spaceLeft ? 'right' : 'left';
+    const availableWidth = Math.max(spaceLeft, spaceRight) - 8;
+    return {
+      vertical: 'side',
+      horizontal,
+      maxWidth: Math.max(80, Math.min(320, availableWidth)),
+      maxHeight: Math.max(120, sceneHeight - 16),
+    };
+  }
 
   return {
-    vertical: nearTop ? 'bottom' : 'top',
+    vertical: fitsAbove ? 'top' : fitsBelow ? 'bottom' : spaceBelow >= spaceAbove ? 'bottom' : 'top',
     horizontal: nearLeft ? 'left' : nearRight ? 'right' : 'center',
   };
 }
@@ -2490,11 +2508,15 @@ function App() {
   useEffect(() => {
     setTooltipBookSelection(null);
   }, [activeTooltipUsername]);
-  const [tooltipHeight, setTooltipHeight] = useState(0);
+  const [tooltipSize, setTooltipSize] = useState({ width: 0, height: 0 });
   useLayoutEffect(() => {
     const tooltip = sceneRef.current?.querySelector<HTMLElement>('.avatar-tooltip');
-    const nextHeight = tooltip ? Math.ceil(tooltip.offsetHeight) : 0;
-    setTooltipHeight((current) => (current === nextHeight ? current : nextHeight));
+    const nextSize = tooltip
+      ? { width: Math.ceil(tooltip.offsetWidth), height: Math.ceil(tooltip.offsetHeight) }
+      : { width: 0, height: 0 };
+    setTooltipSize((current) => (
+      current.width === nextSize.width && current.height === nextSize.height ? current : nextSize
+    ));
   });
   const isSceneExpanded = isSceneImmersive || isSceneNativeFullscreen;
 
@@ -2584,7 +2606,8 @@ function App() {
   const scenePanelBackgroundImage = `${import.meta.env.BASE_URL}${selectedSceneOption.imagePath}`;
   const scenePanelOverlay = selectedSceneOption.overlay;
   const sceneWidth = sceneRef.current?.clientWidth ?? 640;
-  const currentTooltipClassName = tooltipPlacementClass(getTooltipPlacement(avatarPosition, sceneWidth, tooltipHeight));
+  const sceneHeight = sceneRef.current?.clientHeight ?? 520;
+  const currentTooltipPlacement = getTooltipPlacement(avatarPosition, sceneWidth, sceneHeight, tooltipSize.height, tooltipSize.width);
   const currentRatingValue = normalizeRating(editingBook.currentRating ?? 0);
   const ratingSliderStyle = {
     ['--rating-fill' as string]: `${(currentRatingValue / 5) * 100}%`,
@@ -3204,7 +3227,7 @@ function App() {
     }
   };
 
-  const renderReaderTooltip = (reader: SceneReader, tooltipClassName: string) => {
+  const renderReaderTooltip = (reader: SceneReader, tooltipPlacement: TooltipPlacement) => {
     const currentBookIndex = clampBookIndex(reader.currentBookIndex);
     const availableBookIndices = (reader.books || [])
       .slice(0, BOOK_SLOT_COUNT)
@@ -3242,7 +3265,13 @@ function App() {
 
     return (
       <div
-        className={`avatar-tooltip ${tooltipClassName}`}
+        className={`avatar-tooltip ${tooltipPlacementClass(tooltipPlacement)}`}
+        style={tooltipPlacement.vertical === 'side' ? {
+          maxWidth: tooltipPlacement.maxWidth,
+          maxHeight: tooltipPlacement.maxHeight,
+          overflowY: 'auto',
+          overflowX: 'hidden',
+        } : undefined}
         onClick={(event) => event.stopPropagation()}
         onPointerDown={(event) => event.stopPropagation()}
       >
@@ -3799,7 +3828,7 @@ function App() {
                 <div className="avatar-anchor">
                   <div className={`avatar ${profile.isGhost ? 'avatar-ghost' : ''}`}>
                     {activeTooltipUsername === profile.username && !isReaderBetweenBooks(profile) && (
-                      renderReaderTooltip(profile, currentTooltipClassName)
+                      renderReaderTooltip(profile, currentTooltipPlacement)
                     )}
                     {renderAvatarContent(profile, profile.isObserver ? '👀' : '📚')}
                     {renderReadingTimeBadge(profile)}
@@ -3835,7 +3864,7 @@ function App() {
             )}
             {otherReaders.map((reader) => {
               const renderedPosition = toRenderedPosition(reader.positionX, reader.positionY, sceneRef.current?.clientWidth ?? 640, sceneRef.current?.clientHeight ?? 520);
-              const tooltipClassName = tooltipPlacementClass(getTooltipPlacement(renderedPosition, sceneWidth, tooltipHeight));
+              const tooltipPlacement = getTooltipPlacement(renderedPosition, sceneWidth, sceneHeight, tooltipSize.height, tooltipSize.width);
               const isNearRightEdge = renderedPosition.x > sceneWidth - 220;
               return (
                 <div
@@ -3852,7 +3881,7 @@ function App() {
                   <div className="avatar-anchor">
                     <div className={`avatar remote-avatar-badge ${activeTooltipUsername === reader.username ? 'avatar-hovered' : ''} ${reader.isGhost ? 'avatar-ghost' : ''}`}>
                       {activeTooltipUsername === reader.username && !isReaderBetweenBooks(reader) && (
-                        renderReaderTooltip(reader, tooltipClassName)
+                        renderReaderTooltip(reader, tooltipPlacement)
                       )}
                       {renderAvatarContent(reader, '📖')}
                       {renderReadingTimeBadge(reader)}
@@ -3894,51 +3923,53 @@ function App() {
               </div>
             </div>
             {!isProfileCollapsed && !profile.isObserver && (
-              <div className="profile-field avatar-field compact-avatar-field">
-                <label>Avatar</label>
-                <div className="avatar-picker-wrap">
+              <div className="profile-section-card profile-avatar-section-card">
+                <div className="profile-field avatar-field compact-avatar-field">
+                  <label>Avatar</label>
+                  <div className="avatar-picker-wrap">
+                    <button
+                      type="button"
+                      className="avatar-picker-button"
+                      onClick={() => setAvatarMenuOpen((current) => !current)}
+                      aria-expanded={avatarMenuOpen}
+                      aria-label="Choose avatar icon or upload image"
+                    >
+                      {avatarPreviewValue}
+                    </button>
+                    {avatarMenuOpen && (
+                      <div className="avatar-picker-menu" role="menu" aria-label="Avatar choices">
+                        <div className="avatar-picker-grid">
+                          {AVATAR_OPTIONS.map((icon) => (
+                            <button
+                              key={icon}
+                              type="button"
+                              className="avatar-picker-option"
+                              onClick={() => {
+                                setAvatarIconDraft(icon);
+                                setAvatarImageData('');
+                                setAvatarMenuOpen(false);
+                              }}
+                            >
+                              {icon}
+                            </button>
+                          ))}
+                        </div>
+                        <label className="avatar-picker-upload">
+                          <input type="file" accept="image/*" onChange={handleAvatarUpload} />
+                          Upload custom image
+                        </label>
+                      </div>
+                    )}
+                  </div>
                   <button
                     type="button"
-                    className="avatar-picker-button"
-                    onClick={() => setAvatarMenuOpen((current) => !current)}
-                    aria-expanded={avatarMenuOpen}
-                    aria-label="Choose avatar icon or upload image"
+                    className="profile-partial-save-button avatar-update-button"
+                    onClick={() => void saveAvatar()}
+                    disabled={loading}
                   >
-                    {avatarPreviewValue}
+                    {loading ? 'Updating…' : 'Update'}
                   </button>
-                  {avatarMenuOpen && (
-                    <div className="avatar-picker-menu" role="menu" aria-label="Avatar choices">
-                      <div className="avatar-picker-grid">
-                        {AVATAR_OPTIONS.map((icon) => (
-                          <button
-                            key={icon}
-                            type="button"
-                            className="avatar-picker-option"
-                            onClick={() => {
-                              setAvatarIconDraft(icon);
-                              setAvatarImageData('');
-                              setAvatarMenuOpen(false);
-                            }}
-                          >
-                            {icon}
-                          </button>
-                        ))}
-                      </div>
-                      <label className="avatar-picker-upload">
-                        <input type="file" accept="image/*" onChange={handleAvatarUpload} />
-                        Upload custom image
-                      </label>
-                    </div>
-                  )}
                 </div>
-                <button
-                  type="button"
-                  className="profile-partial-save-button avatar-update-button"
-                  onClick={() => void saveAvatar()}
-                  disabled={loading}
-                >
-                  {loading ? 'Updating…' : 'Update'}
-                </button>
               </div>
             )}
             {!isProfileCollapsed && profile.isObserver ? (

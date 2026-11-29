@@ -87,7 +87,7 @@ Upload the archive to the production VM:
 gcloud compute scp "virtual-reading-world-v${RELEASE_VERSION}.tar.gz" whope2@instance-2:/home/whope2/ --project=first-project-297916 --zone=us-east4-a
 ```
 
-Before extracting the new release, record the version currently running on the VM and confirm its archive is present in `/home/whope2/`. This is the rollback archive to retain alongside the new release. If it is missing, keep the available archives and resolve the rollback plan before cleanup.
+Before extracting the new release, record the version currently running on the VM and confirm its archive is present in `/home/whope2/`. Keep that rollback archive alongside the new release. If it is missing, keep the available archives and resolve the rollback plan before cleanup.
 
 Deploy it on the VM, reinstall the backend's production dependencies, and restart the existing service:
 
@@ -111,7 +111,7 @@ curl -I https://readingisalifestyle.com/virtualreadingworld/
 curl -s https://readingisalifestyle.com/api/active-reader-limit
 ```
 
-After the deployment and public checks succeed, retain only the archive for the verified running release and the archive for the previously running release. Inspect the filenames in `/home/whope2/` and remove only older `virtual-reading-world-v<version>.tar.gz` release archives; do not remove database backups, application data, or other files. Do not remove any rollback archive if deployment verification fails. Check free disk space before uploading and after cleanup; if there is not enough room to deploy safely, pause and agree on a recovery plan.
+After the deployment and public checks succeed, retain the five newest versioned release archives: the verified running release and four older releases for rollback. If fewer than five exist, retain all. Inspect the filenames in `/home/whope2/` and remove only older `virtual-reading-world-v<version>.tar.gz` release archives; do not remove database backups, application data, temporary artifacts with other names, or unrelated files. If deployment verification fails or a rollback archive is missing, preserve available archives and resolve the rollback plan before cleanup. Check free disk space before uploading and after cleanup; if there is not enough room to deploy safely, pause and agree on a recovery plan.
 
 After deploying, ask for confirmation before committing and pushing changes to GitHub.
 
