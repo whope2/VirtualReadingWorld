@@ -68,7 +68,7 @@ That should return a JSON profile response instead of an error.
 
 This is the standard non-schema release procedure. It preserves the live SQLite database and does not change Nginx or the Hugo site. Read `docs/cloud-read-first.md` before deploying.
 
-Each cloud release has one version in `VERSION`, using Semantic Versioning (`MAJOR.MINOR.PATCH`). Before releasing, increment `VERSION` and add a dated summary to `CHANGELOG.md`. The current release is `0.1.11`.
+Each cloud release has one version in `VERSION`, using Semantic Versioning (`MAJOR.MINOR.PATCH`). Increment `VERSION` and add a dated summary to `CHANGELOG.md` before each deployment. Reuse the current version only when explicitly requested as a same-version redeploy.
 
 From this project directory, build and package the release. Do not include `backend/data` or `node_modules`: the VM owns the production reader data and must install its Linux-native dependencies itself.
 

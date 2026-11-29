@@ -42,6 +42,7 @@ const POSITION_SCALE = 10000;
 const BETWEEN_BOOKS_INDEX = 4;
 const BOOK_SLOT_COUNT = 4;
 const BETWEEN_BOOKS_TITLE = 'Between books';
+const BULLETIN_CHAT_CONTEXT_PREFIX = '[Bulletin reply] ';
 const BOOK_SLOT_OPTIONS: Array<{ index: number; label: string }> = [
   { index: 0, label: 'Book 1' },
   { index: 1, label: 'Book 2' },
@@ -197,6 +198,7 @@ type ChatTarget = {
   avatarIcon: string;
   avatarImageData: string;
   bookTitle: string;
+  contextLabel?: string;
 };
 
 type ChatReader = {
@@ -2571,6 +2573,7 @@ function App() {
       avatarIcon,
       avatarImageData,
       bookTitle: current?.username === username ? current.bookTitle : '',
+      contextLabel: current?.username === username ? current.contextLabel : undefined,
     }));
   };
   const isEditingBetweenBooks = safeEditingBookIndex === BETWEEN_BOOKS_INDEX;
@@ -2892,6 +2895,31 @@ function App() {
     focusChatComposer();
   };
 
+  const startChatAboutBulletinPost = (event: React.MouseEvent<HTMLButtonElement>, post: BulletinPost) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!profile || profile.isObserver || post.author === profile.username) {
+      return;
+    }
+
+    const messageExcerpt = post.text.trim().replace(/\s+/g, ' ');
+    const excerpt = messageExcerpt.length > 64
+      ? `${messageExcerpt.slice(0, 61).trimEnd()}...`
+      : `${messageExcerpt}...`;
+    const quotedMessage = messageExcerpt ? `“${excerpt}”` : 'an image post';
+
+    setIsChatCollapsed(false);
+    setChatTarget({
+      username: post.author,
+      avatarIcon: post.avatarIcon || '📚',
+      avatarImageData: post.avatarImageData || '',
+      bookTitle: `${BULLETIN_CHAT_CONTEXT_PREFIX}${quotedMessage}`,
+      contextLabel: `about Bulletin message ${quotedMessage}`,
+    });
+    setChatDraft('');
+    focusChatComposer();
+  };
+
   const submitChatMessage = async (event?: React.FormEvent<HTMLFormElement>) => {
     event?.preventDefault();
     if (!profile || profile.isObserver || isPostingChat) {
@@ -2935,8 +2963,8 @@ function App() {
       }
 
       setChatDraft('');
-      // The recipient stays selected for back-and-forth chat; the book note applies to the first message only.
-      setChatTarget((current) => (current ? { ...current, bookTitle: '' } : current));
+      // The recipient stays selected for back-and-forth chat; its context applies to the first message only.
+      setChatTarget((current) => (current ? { ...current, bookTitle: '', contextLabel: undefined } : current));
       setChatImageDraft('');
       chatStickToBottomRef.current = true;
       // The poll cursor is left alone so messages from others with lower ids are not skipped.
@@ -4527,7 +4555,11 @@ function App() {
                             <span className="bulletin-post-time">{formatRelativeTime(message.createdAt, browserNow)}</span>
                           </div>
                           {message.toUsername && message.bookTitle && (
-                            <p className="chat-message-book">about Book &ldquo;{message.bookTitle}&rdquo;</p>
+                            <p className="chat-message-book">
+                              {message.bookTitle.startsWith(BULLETIN_CHAT_CONTEXT_PREFIX)
+                                ? `about Bulletin message ${message.bookTitle.slice(BULLETIN_CHAT_CONTEXT_PREFIX.length)}`
+                                : <>about Book &ldquo;{message.bookTitle}&rdquo;</>}
+                            </p>
                           )}
                           <div className={`bulletin-post-content ${message.imageData ? 'bulletin-post-content-has-image' : ''}`}>
                             {message.text && <p className="bulletin-post-text">{message.text}</p>}
@@ -4626,8 +4658,10 @@ function App() {
                           </optgroup>
                         )}
                       </select>
-                      {chatTarget?.bookTitle && (
-                        <span className="chat-target-book">about Book &ldquo;{chatTarget.bookTitle}&rdquo;</span>
+                      {(chatTarget?.contextLabel || chatTarget?.bookTitle) && (
+                        <span className="chat-target-book">
+                          {chatTarget.contextLabel || `about Book “${chatTarget.bookTitle}”`}
+                        </span>
                       )}
                     </div>
                     <label htmlFor="chatText">Message</label>
@@ -4644,7 +4678,7 @@ function App() {
                       }}
                       maxLength={800}
                       rows={3}
-                      placeholder="Chat about a book... (Enter to send, Shift+Enter for a new line)"
+                      placeholder="Chat with a fellow reader... (Enter to send, Shift+Enter for a new line)"
                     />
                     <div className="bulletin-image-upload-row">
                       <label className="bulletin-image-upload-button" htmlFor="chatImageUpload">Add image</label>
@@ -4748,6 +4782,17 @@ function App() {
                             )}
                           </div>
                           <div className="bulletin-like-row">
+                            {!profile.isObserver && post.author !== profile.username && (
+                              <button
+                                type="button"
+                                className="bulletin-chat-button"
+                                onClick={(event) => startChatAboutBulletinPost(event, post)}
+                                aria-label={`Reply to ${post.author}'s Bulletin post`}
+                                title={`Reply to ${post.author}'s post`}
+                              >
+                                Reply
+                              </button>
+                            )}
                             {canDelete && (
                               <button
                                 type="button"

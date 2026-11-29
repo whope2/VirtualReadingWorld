@@ -2,6 +2,12 @@
 
 This project uses Semantic Versioning. Update `VERSION` and add an entry here before each cloud release.
 
+## 0.1.17 - 2026-11-29
+
+- Added a Reply action to Bulletin posts that opens Live Book Chat with the author selected and a short post excerpt shown as context.
+- Updated the Live Book Chat placeholder to invite conversation with a fellow reader.
+- Refined profile avatar controls and made tooltip width consistent while navigating books.
+
 ## 0.1.16 - 2026-11-28
 
 - Added a labeled Daily Bulletin bell in the scene that opens the board at unread posts and clears each alert when its post is viewed.
