@@ -1,5 +1,5 @@
 import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import './App.css';
 const AVATAR_SIZE = 48;
 const DEFAULT_POSITION = { x: 50, y: 50 };
@@ -91,9 +91,9 @@ function isReaderBetweenBooks(reader) {
     return reader.currentBookIndex === BETWEEN_BOOKS_INDEX
         || reader.currentBook.trim().toLowerCase() === BETWEEN_BOOKS_TITLE.toLowerCase();
 }
-function getTooltipPlacement(position, sceneWidth) {
+function getTooltipPlacement(position, sceneWidth, tooltipHeight = 0) {
     const horizontalEdgeThreshold = 80;
-    const topEdgeThreshold = 92;
+    const topEdgeThreshold = Math.max(92, tooltipHeight + 12);
     const nearTop = position.y < topEdgeThreshold;
     const nearLeft = position.x < horizontalEdgeThreshold;
     const nearRight = sceneWidth - (position.x + AVATAR_SIZE) < horizontalEdgeThreshold;
@@ -647,6 +647,7 @@ function App() {
     const [likedFeelingSessionKeys, setLikedFeelingSessionKeys] = useState(new Set());
     const [pendingFeelingLikeKey, setPendingFeelingLikeKey] = useState(null);
     const [bulletinPosts, setBulletinPosts] = useState([]);
+    const [unreadBulletinPostKeys, setUnreadBulletinPostKeys] = useState(new Set());
     const [bulletinDraft, setBulletinDraft] = useState('');
     const [bulletinImageDraft, setBulletinImageDraft] = useState('');
     const [isPostingBulletin, setIsPostingBulletin] = useState(false);
@@ -670,6 +671,8 @@ function App() {
     const [isPostingChat, setIsPostingChat] = useState(false);
     const [isChatCollapsed, setIsChatCollapsed] = useState(false);
     const [chatPings, setChatPings] = useState([]);
+    const bulletinBoardRef = useRef(null);
+    const bulletinPostTrackingRef = useRef(null);
     const chatBoardRef = useRef(null);
     const chatFeedRef = useRef(null);
     const chatTextareaRef = useRef(null);
@@ -771,6 +774,43 @@ function App() {
     useEffect(() => {
         profileRef.current = profile;
     }, [profile]);
+    useEffect(() => {
+        bulletinPostTrackingRef.current = null;
+        setUnreadBulletinPostKeys(new Set());
+    }, [profile?.username]);
+    useEffect(() => {
+        const board = bulletinBoardRef.current;
+        if (!profile || profile.isObserver || isBulletinCollapsed || !board || unreadBulletinPostKeys.size === 0) {
+            return;
+        }
+        const firstUnreadKey = Array.from(unreadBulletinPostKeys)[0];
+        const firstUnreadPost = bulletinPosts.find((post) => `${post.dayKey}:${post.postId}` === firstUnreadKey);
+        const unreadPost = Array.from(board.querySelectorAll('[data-board-post-key]'))
+            .find((post) => post.dataset.boardPostKey === firstUnreadKey);
+        if (!unreadPost || !firstUnreadPost) {
+            return;
+        }
+        const observer = new IntersectionObserver(([entry]) => {
+            if (entry.isIntersecting && entry.intersectionRatio >= 0.1) {
+                setUnreadBulletinPostKeys((current) => {
+                    const next = new Set(current);
+                    next.delete(firstUnreadKey);
+                    return next;
+                });
+                void fetch(apiUrl('/api/bulletin/read'), {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        username: profile.username,
+                        createdAt: firstUnreadPost.createdAt,
+                        postId: firstUnreadPost.postId,
+                    }),
+                }).catch(() => undefined);
+            }
+        }, { threshold: 0.1 });
+        observer.observe(unreadPost);
+        return () => observer.disconnect();
+    }, [profile?.username, profile?.isObserver, isBulletinCollapsed, unreadBulletinPostKeys, bulletinPosts]);
     useEffect(() => {
         if (!profile) {
             setPinnedReaderUsername(null);
@@ -1421,6 +1461,34 @@ function App() {
             const normalized = data
                 .map((entry) => normalizeBulletinPost(entry))
                 .filter((entry) => Boolean(entry));
+            const reader = profileRef.current;
+            if (reader && !reader.isObserver) {
+                const currentKeys = new Set(normalized.map((post) => `${post.dayKey}:${post.postId}`));
+                const tracking = bulletinPostTrackingRef.current;
+                if (!tracking || tracking.username !== reader.username) {
+                    bulletinPostTrackingRef.current = { username: reader.username, postKeys: currentKeys };
+                    const lastViewedAt = reader.bulletinLastViewedAt ?? 0;
+                    const lastViewedPostId = reader.bulletinLastViewedPostId ?? 0;
+                    const unreadKeys = normalized
+                        .filter((post) => post.author !== reader.username
+                        && (post.createdAt > lastViewedAt || (post.createdAt === lastViewedAt && post.postId > lastViewedPostId)))
+                        .map((post) => `${post.dayKey}:${post.postId}`);
+                    if (unreadKeys.length > 0) {
+                        setUnreadBulletinPostKeys(new Set(unreadKeys));
+                    }
+                }
+                else {
+                    const newPostKeys = normalized
+                        .filter((post) => post.author !== reader.username && !tracking.postKeys.has(`${post.dayKey}:${post.postId}`))
+                        .map((post) => `${post.dayKey}:${post.postId}`);
+                    const knownPostKeys = new Set([...tracking.postKeys, ...currentKeys]);
+                    bulletinPostTrackingRef.current = { username: reader.username, postKeys: knownPostKeys };
+                    if (newPostKeys.length > 0) {
+                        setUnreadBulletinPostKeys((current) => new Set([...current, ...newPostKeys]));
+                    }
+                    setUnreadBulletinPostKeys((current) => new Set([...current].filter((key) => currentKeys.has(key))));
+                }
+            }
             setBulletinPosts(normalized);
         })
             .catch(() => undefined);
@@ -1632,6 +1700,7 @@ function App() {
         const shouldSendStatus = mode === 'all' || mode === 'status';
         const shouldSendFullProfile = mode === 'all';
         const shouldSendAboutMe = mode === 'all' || mode === 'aboutMe';
+        const shouldSendAvatar = mode === 'avatar';
         const normalizedBooks = [];
         let safeCurrentBookIndex = clampBookIndex(currentProfileForm.editingBookIndex);
         let selectedBook = currentProfile.books?.[safeCurrentBookIndex] ?? currentProfile.books?.[0];
@@ -1705,6 +1774,10 @@ function App() {
             payload.avatarImageData = nextAvatarImageData;
             payload.positionX = overrides.positionX !== undefined ? overrides.positionX : normalizedAvatarPosition.x;
             payload.positionY = overrides.positionY !== undefined ? overrides.positionY : normalizedAvatarPosition.y;
+        }
+        if (shouldSendAvatar) {
+            payload.avatarIcon = nextAvatarIcon;
+            payload.avatarImageData = nextAvatarImageData;
         }
         if (shouldSendAboutMe) {
             payload.aboutMeBio = (overrides.aboutMeBio ?? currentProfileForm.aboutMeBio).trim().slice(0, 280);
@@ -1795,6 +1868,10 @@ function App() {
                 }));
                 setScenePreview(savedScene);
             }
+            else if (shouldSendAvatar) {
+                setAvatarIconDraft(data?.avatarIcon || nextAvatarIcon || currentProfile.avatarIcon || '📚');
+                setAvatarImageData(persistedAvatarImageData);
+            }
             else if (shouldSendAboutMe) {
                 setProfileForm((current) => ({
                     ...current,
@@ -1833,6 +1910,14 @@ function App() {
             return;
         }
         await persistProfile({}, 'status');
+    };
+    const saveAvatar = async () => {
+        if (!profile || profile.isObserver)
+            return;
+        await persistProfile({
+            avatarIcon: avatarIconDraft,
+            avatarImageData,
+        }, 'avatar');
     };
     const saveAboutMe = async () => {
         if (!profile || profile.isObserver) {
@@ -2021,6 +2106,12 @@ function App() {
     useEffect(() => {
         setTooltipBookSelection(null);
     }, [activeTooltipUsername]);
+    const [tooltipHeight, setTooltipHeight] = useState(0);
+    useLayoutEffect(() => {
+        const tooltip = sceneRef.current?.querySelector('.avatar-tooltip');
+        const nextHeight = tooltip ? Math.ceil(tooltip.offsetHeight) : 0;
+        setTooltipHeight((current) => (current === nextHeight ? current : nextHeight));
+    });
     const isSceneExpanded = isSceneImmersive || isSceneNativeFullscreen;
     const safeEditingBookIndex = clampBookIndex(profileForm.editingBookIndex);
     const activeReaderCount = profile?.isObserver ? otherReaders.length : otherReaders.length + 1;
@@ -2103,7 +2194,7 @@ function App() {
     const scenePanelBackgroundImage = `${import.meta.env.BASE_URL}${selectedSceneOption.imagePath}`;
     const scenePanelOverlay = selectedSceneOption.overlay;
     const sceneWidth = sceneRef.current?.clientWidth ?? 640;
-    const currentTooltipClassName = tooltipPlacementClass(getTooltipPlacement(avatarPosition, sceneWidth));
+    const currentTooltipClassName = tooltipPlacementClass(getTooltipPlacement(avatarPosition, sceneWidth, tooltipHeight));
     const currentRatingValue = normalizeRating(editingBook.currentRating ?? 0);
     const ratingSliderStyle = {
         ['--rating-fill']: `${(currentRatingValue / 5) * 100}%`,
@@ -2303,6 +2394,18 @@ function App() {
         }
         setChatPings([]);
         void fetch(apiUrl(`/api/chat/pings/${encodeURIComponent(profile.username)}?ts=${Date.now()}`), { method: 'DELETE' }).catch(() => undefined);
+    };
+    const openBulletinFromScene = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        setIsBulletinCollapsed(false);
+        window.requestAnimationFrame(() => {
+            const board = bulletinBoardRef.current;
+            const firstUnreadKey = Array.from(unreadBulletinPostKeys)[0];
+            const unreadPost = board && Array.from(board.querySelectorAll('[data-board-post-key]'))
+                .find((post) => post.dataset.boardPostKey === firstUnreadKey);
+            (unreadPost ?? board)?.scrollIntoView({ behavior: 'smooth', block: unreadPost ? 'center' : 'start' });
+        });
     };
     const focusChatComposer = () => {
         window.setTimeout(() => {
@@ -2686,7 +2789,7 @@ function App() {
         const alreadyLiked = likedBookSessionKeys.has(likeSessionKey);
         const isPending = pendingLikeKey === likeSessionKey;
         const likeDisabled = !profile || profile.isObserver || isPending || betweenBooksActive;
-        return (_jsxs("div", { className: `avatar-tooltip ${tooltipClassName}`, onClick: (event) => event.stopPropagation(), onPointerDown: (event) => event.stopPropagation(), children: [!betweenBooksActive && (_jsxs("div", { className: "tooltip-like-inline-row", children: [availableBookIndices.length > 1 && (_jsxs("div", { className: "tooltip-book-navigation", "aria-label": "Book navigation", children: [_jsx("button", { type: "button", className: "tooltip-book-nav-button", "aria-label": "Previous book", title: "Previous book", onClick: () => changeBook(-1), children: "\u2039" }), _jsxs("span", { "aria-live": "polite", children: [availableBookIndices.indexOf(safeBookIndex) + 1, " / ", availableBookIndices.length] }), _jsx("button", { type: "button", className: "tooltip-book-nav-button", "aria-label": "Next book", title: "Next book", onClick: () => changeBook(1), children: "\u203A" })] })), _jsx("button", { type: "button", className: `tooltip-like-button ${alreadyLiked ? 'tooltip-like-button-done' : ''}`, onClick: (event) => toggleBookLikeFromTooltip(event, reader.username, safeBookIndex, currentBookDetails), disabled: likeDisabled, "aria-label": alreadyLiked ? 'Unlike this book' : 'Like this book', children: alreadyLiked ? '♥' : '♡' }), _jsx("span", { className: "tooltip-like-count", "aria-live": "polite", children: likeCount })] })), currentBookDetails?.imageData && !betweenBooksActive ? (_jsxs("div", { className: "tooltip-book-content", children: [_jsx("img", { className: "tooltip-book-cover", src: currentBookDetails.imageData, alt: `Cover of ${currentBookDetails.title}` }), _jsxs("div", { className: "tooltip-book-details", children: [_jsx("div", { className: "tooltip-book-title", children: currentBookDetails.title }), _jsx("div", { className: "tooltip-book-author", children: currentBookDetails.author })] })] })) : betweenBooksActive ? null : (_jsxs(_Fragment, { children: [_jsxs("div", { className: "tooltip-row", children: [_jsx("span", { className: "tooltip-label", children: "Title" }), _jsx("span", { children: currentBookDetails?.title })] }), _jsxs("div", { className: "tooltip-row", children: [_jsx("span", { className: "tooltip-label", children: "Author" }), _jsx("span", { children: currentBookDetails?.author })] })] })), !betweenBooksActive && (_jsxs("div", { className: "tooltip-row", children: [_jsx("span", { className: "tooltip-label", children: progressLabel(currentBookDetails?.progressMode ?? 'pages') }), _jsxs("span", { children: [formatProgressDisplay(currentBookDetails?.currentProgress ?? 0, currentBookDetails?.totalProgress ?? 0, currentBookDetails?.progressMode ?? 'pages'), formatProgressPercent(currentBookDetails?.currentProgress ?? 0, currentBookDetails?.totalProgress ?? 0) && (_jsx("span", { className: "progress-percent", children: formatProgressPercent(currentBookDetails?.currentProgress ?? 0, currentBookDetails?.totalProgress ?? 0) }))] })] })), !betweenBooksActive && currentBookDetails?.feeling?.trim() && (_jsxs("div", { className: "tooltip-book-feeling", children: [_jsx("span", { className: "tooltip-book-feeling-text", children: currentBookDetails.feeling }), _jsxs("span", { className: "tooltip-feeling-like", children: [_jsx("button", { type: "button", className: `tooltip-like-button ${feelingAlreadyLiked ? 'tooltip-like-button-done' : ''}`, onClick: (event) => toggleFeelingLike(event, reader, safeBookIndex, currentBookDetails), disabled: !profile || profile.isObserver || pendingFeelingLikeKey !== null, "aria-label": feelingAlreadyLiked ? 'Unlike this feeling' : 'Like this feeling', "aria-pressed": feelingAlreadyLiked, title: feelingAlreadyLiked ? 'Unlike this feeling' : 'Like this feeling', children: feelingAlreadyLiked ? '♥' : '♡' }), _jsx("span", { className: "tooltip-like-count", "aria-live": "polite", children: normalizeLikeCount(matchingPolledBook?.feeling === currentBookDetails.feeling ? matchingPolledBook.feelingLikeCount : currentBookDetails.feelingLikeCount) })] })] })), !betweenBooksActive && reader.books?.[safeBookIndex]?.currentRating !== undefined && (_jsx("div", { className: "tooltip-rating-only", children: renderRatingStars(reader.books[safeBookIndex].currentRating ?? 0) })), profile && (hasAboutMe || (reader.username !== profile.username && !profile.isObserver)) && (_jsxs("div", { className: "tooltip-actions", children: [_jsxs("div", { className: "tooltip-chat-row", children: [hasAboutMe && (_jsx("button", { type: "button", className: "tooltip-chat-button", "aria-expanded": aboutMePopupUsername === reader.username, onClick: () => setAboutMePopupUsername((current) => current === reader.username ? null : reader.username), children: "About me" })), !profile.isObserver && reader.username !== profile.username && (_jsx("button", { type: "button", className: "tooltip-chat-button", onClick: (event) => startChatAbout(event, reader, betweenBooksActive ? '' : currentBookDetails?.title ?? ''), children: "\uD83D\uDCAC Chat" }))] }), hasAboutMe && aboutMePopupUsername === reader.username && (_jsxs("div", { className: "about-me-popup", role: "dialog", "aria-label": `${reader.username}'s About me`, children: [_jsxs("div", { className: "about-me-popup-header", children: [_jsxs("strong", { children: ["About ", reader.username] }), _jsx("button", { type: "button", className: "about-me-popup-close", "aria-label": "Close About me", onClick: () => setAboutMePopupUsername(null), children: "\u00D7" })] }), reader.aboutMeBio?.trim() ? _jsx("p", { children: reader.aboutMeBio }) : _jsx("p", { className: "about-me-empty", children: "No bio added." }), aboutMeLink && _jsx("a", { href: aboutMeLink, target: "_blank", rel: "noopener noreferrer", children: aboutMeLink }), hasReadingStatus && _jsxs("p", { className: "about-me-reading-status", children: [reader.booksRead ?? '-', " / ", reader.readingGoal ?? '-', " books read"] })] }))] }))] }));
+        return (_jsxs("div", { className: `avatar-tooltip ${tooltipClassName}`, onClick: (event) => event.stopPropagation(), onPointerDown: (event) => event.stopPropagation(), children: [!betweenBooksActive && (_jsxs("div", { className: "tooltip-like-inline-row", children: [availableBookIndices.length > 1 && (_jsxs("div", { className: "tooltip-book-navigation", "aria-label": "Book navigation", children: [_jsx("button", { type: "button", className: "tooltip-book-nav-button", "aria-label": "Previous book", title: "Previous book", onClick: () => changeBook(-1), children: "\u2039" }), _jsxs("span", { "aria-live": "polite", children: [availableBookIndices.indexOf(safeBookIndex) + 1, " / ", availableBookIndices.length] }), _jsx("button", { type: "button", className: "tooltip-book-nav-button", "aria-label": "Next book", title: "Next book", onClick: () => changeBook(1), children: "\u203A" })] })), _jsx("button", { type: "button", className: `tooltip-like-button ${alreadyLiked ? 'tooltip-like-button-done' : ''}`, onClick: (event) => toggleBookLikeFromTooltip(event, reader.username, safeBookIndex, currentBookDetails), disabled: likeDisabled, "aria-label": alreadyLiked ? 'Unlike this book' : 'Like this book', children: alreadyLiked ? '♥' : '♡' }), _jsx("span", { className: "tooltip-like-count", "aria-live": "polite", children: likeCount })] })), currentBookDetails?.imageData && !betweenBooksActive ? (_jsxs("div", { className: "tooltip-book-content", children: [_jsx("img", { className: "tooltip-book-cover", src: currentBookDetails.imageData, alt: `Cover of ${currentBookDetails.title}` }), _jsxs("div", { className: "tooltip-book-details", children: [_jsx("div", { className: "tooltip-book-title", children: currentBookDetails.title }), _jsx("div", { className: "tooltip-book-author", children: currentBookDetails.author })] })] })) : betweenBooksActive ? null : (_jsxs(_Fragment, { children: [_jsxs("div", { className: "tooltip-row", children: [_jsx("span", { className: "tooltip-label", children: "Title" }), _jsx("span", { children: currentBookDetails?.title })] }), _jsxs("div", { className: "tooltip-row", children: [_jsx("span", { className: "tooltip-label", children: "Author" }), _jsx("span", { children: currentBookDetails?.author })] })] })), !betweenBooksActive && (_jsxs("div", { className: "tooltip-row", children: [_jsx("span", { className: "tooltip-label", children: progressLabel(currentBookDetails?.progressMode ?? 'pages') }), _jsxs("span", { children: [formatProgressDisplay(currentBookDetails?.currentProgress ?? 0, currentBookDetails?.totalProgress ?? 0, currentBookDetails?.progressMode ?? 'pages'), formatProgressPercent(currentBookDetails?.currentProgress ?? 0, currentBookDetails?.totalProgress ?? 0) && (_jsx("span", { className: "progress-percent", children: formatProgressPercent(currentBookDetails?.currentProgress ?? 0, currentBookDetails?.totalProgress ?? 0) }))] })] })), !betweenBooksActive && currentBookDetails?.feeling?.trim() && (_jsxs("div", { className: "tooltip-book-feeling", children: [_jsx("span", { className: "tooltip-book-feeling-text", children: currentBookDetails.feeling }), _jsxs("span", { className: "tooltip-feeling-like", children: [_jsx("button", { type: "button", className: `tooltip-like-button ${feelingAlreadyLiked ? 'tooltip-like-button-done' : ''}`, onClick: (event) => toggleFeelingLike(event, reader, safeBookIndex, currentBookDetails), disabled: !profile || profile.isObserver || pendingFeelingLikeKey !== null, "aria-label": feelingAlreadyLiked ? 'Unlike this feeling' : 'Like this feeling', "aria-pressed": feelingAlreadyLiked, title: feelingAlreadyLiked ? 'Unlike this feeling' : 'Like this feeling', children: feelingAlreadyLiked ? '♥' : '♡' }), _jsx("span", { className: "tooltip-like-count", "aria-live": "polite", children: normalizeLikeCount(matchingPolledBook?.feeling === currentBookDetails.feeling ? matchingPolledBook.feelingLikeCount : currentBookDetails.feelingLikeCount) })] })] })), !betweenBooksActive && reader.books?.[safeBookIndex]?.currentRating !== undefined && (_jsx("div", { className: "tooltip-rating-only", children: renderRatingStars(reader.books[safeBookIndex].currentRating ?? 0) })), profile && (hasAboutMe || (reader.username !== profile.username && !profile.isObserver)) && (_jsxs("div", { className: "tooltip-actions", children: [_jsxs("div", { className: "tooltip-chat-row", children: [hasAboutMe && (_jsx("button", { type: "button", className: "tooltip-chat-button", "aria-expanded": aboutMePopupUsername === reader.username, onClick: () => setAboutMePopupUsername((current) => current === reader.username ? null : reader.username), children: "About me" })), !profile.isObserver && reader.username !== profile.username && (_jsx("button", { type: "button", className: "tooltip-chat-button", onClick: (event) => startChatAbout(event, reader, betweenBooksActive ? '' : currentBookDetails?.title ?? ''), children: "\uD83D\uDCAC Chat" }))] }), hasAboutMe && aboutMePopupUsername === reader.username && (_jsxs("div", { className: "about-me-popup", role: "dialog", "aria-label": `${reader.username}'s About me`, children: [_jsxs("div", { className: "about-me-popup-header", children: [_jsxs("strong", { children: ["About ", reader.username] }), _jsx("button", { type: "button", className: "about-me-popup-close", "aria-label": "Close About me", onClick: () => setAboutMePopupUsername(null), children: "\u00D7" })] }), reader.aboutMeBio?.trim() && _jsx("p", { children: reader.aboutMeBio }), aboutMeLink && _jsx("a", { href: aboutMeLink, target: "_blank", rel: "noopener noreferrer", children: aboutMeLink }), hasReadingStatus && _jsxs("p", { className: "about-me-reading-status", children: [reader.booksRead ?? '-', " / ", reader.readingGoal ?? '-', " books read"] })] }))] }))] }));
     };
     const handleAvatarUpload = async (event) => {
         const file = event.target.files?.[0];
@@ -2969,7 +3072,7 @@ function App() {
                                         return;
                                     }
                                     void toggleRainSound();
-                                }, children: _jsx("span", { className: "scene-sound-toggle-icon", "aria-hidden": "true", children: (isForestScene && isForestSoundEnabled) || (isRainScene && isRainSoundEnabled) ? '🔊' : '🔈' }) })), announcementMessage && (_jsxs("div", { className: `announcement-overlay announcement-overlay-${announcementVariant}`, children: [_jsxs("div", { className: "announcement-title", children: ["Announcements [", announcementDateLabel, "]"] }), _jsx("div", { className: "announcement-message", children: announcementMessage })] })), !profile.isObserver && (_jsx("div", { className: `avatar-wrapper current-reader ${avatarPosition.x > sceneWidth - 220 ? 'avatar-name-left' : ''}`, style: {
+                                }, children: _jsx("span", { className: "scene-sound-toggle-icon", "aria-hidden": "true", children: (isForestScene && isForestSoundEnabled) || (isRainScene && isRainSoundEnabled) ? '🔊' : '🔈' }) })), announcementMessage && (_jsxs("div", { className: `announcement-overlay announcement-overlay-${announcementVariant}`, children: [_jsxs("div", { className: "announcement-title", children: ["Announcements [", announcementDateLabel, "]"] }), _jsx("div", { className: "announcement-message", children: announcementMessage })] })), unreadBulletinPostKeys.size > 0 && (_jsxs("button", { type: "button", className: "bulletin-notification", onClick: openBulletinFromScene, "aria-label": "View new Daily Bulletin posts", children: [_jsx("span", { "aria-hidden": "true", children: "\uD83D\uDD14" }), _jsx("span", { children: "Daily Bulletin" })] })), !profile.isObserver && (_jsx("div", { className: `avatar-wrapper current-reader ${avatarPosition.x > sceneWidth - 220 ? 'avatar-name-left' : ''}`, style: {
                                     left: `${Math.min(Math.max(avatarPosition.x > sceneWidth - 220 ? avatarPosition.x - 170 : avatarPosition.x, 0), sceneWidth - 120)}px`,
                                     top: `${avatarPosition.y}px`,
                                 }, onMouseEnter: () => handleAvatarMouseEnter(profile.username), onMouseLeave: () => handleAvatarMouseLeave(profile.username), onClick: (event) => handleAvatarClick(event, profile.username), children: _jsxs("div", { className: "avatar-anchor", children: [_jsxs("div", { className: `avatar ${profile.isGhost ? 'avatar-ghost' : ''}`, children: [activeTooltipUsername === profile.username && !isReaderBetweenBooks(profile) && (renderReaderTooltip(profile, currentTooltipClassName)), renderAvatarContent(profile, profile.isObserver ? '👀' : '📚'), renderReadingTimeBadge(profile), isReaderBetweenBooks(profile) ? (_jsx("span", { className: "book-format-badge", role: "img", "aria-label": "Between books", title: "Between books", children: "\u23F8" })) : !profile.isGhost && (_jsx("span", { className: "book-format-badge", role: "img", "aria-label": "format", children: formatBadgeEmoji(profile.books?.[profile.currentBookIndex]?.format ?? 'physical') })), chatPings.length > 0 && (_jsxs("button", { type: "button", className: "chat-bell-badge", title: `Chat request from ${chatPings.map((ping) => ping.fromUsername).join(', ')}`, "aria-label": `Open live chat: request from ${chatPings.map((ping) => ping.fromUsername).join(', ')}`, onClick: (event) => {
@@ -2980,20 +3083,20 @@ function App() {
                                                         focusChatComposer();
                                                     }, children: [_jsx("span", { "aria-hidden": "true", children: "\uD83D\uDD14" }), chatPings.length > 1 && _jsx("span", { className: "chat-bell-count", children: chatPings.length })] }))] }), _jsxs("div", { className: `avatar-name ${profile.isGhost ? 'avatar-name-ghost' : ''}`, children: [formatReaderBadgeLabel(profile.username, profile.status), renderStatusLike(profile, true)] })] }) })), otherReaders.map((reader) => {
                                 const renderedPosition = toRenderedPosition(reader.positionX, reader.positionY, sceneRef.current?.clientWidth ?? 640, sceneRef.current?.clientHeight ?? 520);
-                                const tooltipClassName = tooltipPlacementClass(getTooltipPlacement(renderedPosition, sceneWidth));
+                                const tooltipClassName = tooltipPlacementClass(getTooltipPlacement(renderedPosition, sceneWidth, tooltipHeight));
                                 const isNearRightEdge = renderedPosition.x > sceneWidth - 220;
                                 return (_jsx("div", { className: `avatar-wrapper remote-avatar ${isNearRightEdge ? 'avatar-name-left' : ''}`, style: {
                                         left: `${Math.min(Math.max(isNearRightEdge ? renderedPosition.x - 170 : renderedPosition.x, 0), sceneWidth - 120)}px`,
                                         top: `${renderedPosition.y}px`,
                                     }, onMouseEnter: () => handleAvatarMouseEnter(reader.username), onMouseLeave: () => handleAvatarMouseLeave(reader.username), onClick: (event) => handleAvatarClick(event, reader.username), children: _jsxs("div", { className: "avatar-anchor", children: [_jsxs("div", { className: `avatar remote-avatar-badge ${activeTooltipUsername === reader.username ? 'avatar-hovered' : ''} ${reader.isGhost ? 'avatar-ghost' : ''}`, children: [activeTooltipUsername === reader.username && !isReaderBetweenBooks(reader) && (renderReaderTooltip(reader, tooltipClassName)), renderAvatarContent(reader, '📖'), renderReadingTimeBadge(reader), isReaderBetweenBooks(reader) ? (_jsx("span", { className: "book-format-badge", role: "img", "aria-label": "Between books", title: "Between books", children: "\u23F8" })) : !reader.isGhost && (_jsx("span", { className: "book-format-badge", role: "img", "aria-label": "format", children: formatBadgeEmoji(reader.books?.[reader.currentBookIndex]?.format ?? 'physical') }))] }), _jsxs("div", { className: `avatar-name remote-avatar-name ${reader.isGhost ? 'avatar-name-ghost' : ''}`, children: [formatReaderBadgeLabel(reader.username, reader.status), renderStatusLike(reader, false)] })] }) }, reader.username));
-                            })] }), _jsxs("aside", { className: `profile-card ${isProfileCollapsed ? 'profile-card-collapsed' : ''}`, children: [_jsxs("div", { className: "profile-card-header", children: [_jsxs("div", { className: "profile-card-header-main", children: [_jsx("h2", { children: `${profile.username}'s profile` }), !profile.isObserver && (_jsxs("div", { className: "profile-field avatar-field compact-avatar-field", children: [_jsx("label", { children: "Avatar" }), _jsxs("div", { className: "avatar-picker-wrap", children: [_jsx("button", { type: "button", className: "avatar-picker-button", onClick: () => setAvatarMenuOpen((current) => !current), "aria-expanded": avatarMenuOpen, "aria-label": "Choose avatar icon or upload image", children: avatarPreviewValue }), avatarMenuOpen && (_jsxs("div", { className: "avatar-picker-menu", role: "menu", "aria-label": "Avatar choices", children: [_jsx("div", { className: "avatar-picker-grid", children: AVATAR_OPTIONS.map((icon) => (_jsx("button", { type: "button", className: "avatar-picker-option", onClick: () => {
-                                                                                setAvatarIconDraft(icon);
-                                                                                setAvatarImageData('');
-                                                                                setAvatarMenuOpen(false);
-                                                                            }, children: icon }, icon))) }), _jsxs("label", { className: "avatar-picker-upload", children: [_jsx("input", { type: "file", accept: "image/*", onChange: handleAvatarUpload }), "Upload custom image"] })] }))] })] }))] }), _jsx("div", { className: "profile-card-controls", children: _jsx("button", { type: "button", className: "profile-collapse-button", onClick: () => {
+                            })] }), _jsxs("aside", { className: `profile-card ${isProfileCollapsed ? 'profile-card-collapsed' : ''}`, children: [_jsxs("div", { className: "profile-card-header", children: [_jsx("div", { className: "profile-card-header-main", children: _jsx("h2", { children: `${profile.username}'s profile` }) }), _jsx("div", { className: "profile-card-controls", children: _jsx("button", { type: "button", className: "profile-collapse-button", onClick: () => {
                                                 setAvatarMenuOpen(false);
                                                 setIsProfileCollapsed((current) => !current);
-                                            }, "aria-expanded": !isProfileCollapsed, "aria-controls": "profile-editor-body", "aria-label": isProfileCollapsed ? 'Expand profile editor' : 'Minimize profile editor', title: isProfileCollapsed ? 'Expand profile editor' : 'Minimize profile editor', children: isProfileCollapsed ? '▢' : '—' }) })] }), !isProfileCollapsed && profile.isObserver ? (_jsxs("div", { className: "profile-field", children: [_jsx("label", { children: "Observer mode" }), _jsx("p", { children: "You are viewing the beach without a stored profile." })] })) : null, !isProfileCollapsed && !profile.isObserver ? (_jsxs("form", { id: "profile-editor-body", onSubmit: saveProfile, children: [error && _jsx("div", { className: "error", role: "alert", children: error }), _jsxs("div", { className: "profile-field", children: [_jsx("label", { children: "Reading scene" }), _jsx("div", { className: "scene-option-buttons", role: "group", "aria-label": "Reading scene options", children: SCENE_OPTIONS.map((option) => (_jsxs("button", { type: "button", className: `scene-option-button ${(profileForm.backgroundScene || profile?.backgroundScene || 'ocean-beach') === option.value ? 'scene-option-button-active' : ''}`, onClick: () => {
+                                            }, "aria-expanded": !isProfileCollapsed, "aria-controls": "profile-editor-body", "aria-label": isProfileCollapsed ? 'Expand profile editor' : 'Minimize profile editor', title: isProfileCollapsed ? 'Expand profile editor' : 'Minimize profile editor', children: isProfileCollapsed ? '▢' : '—' }) })] }), !isProfileCollapsed && !profile.isObserver && (_jsxs("div", { className: "profile-field avatar-field compact-avatar-field", children: [_jsx("label", { children: "Avatar" }), _jsxs("div", { className: "avatar-picker-wrap", children: [_jsx("button", { type: "button", className: "avatar-picker-button", onClick: () => setAvatarMenuOpen((current) => !current), "aria-expanded": avatarMenuOpen, "aria-label": "Choose avatar icon or upload image", children: avatarPreviewValue }), avatarMenuOpen && (_jsxs("div", { className: "avatar-picker-menu", role: "menu", "aria-label": "Avatar choices", children: [_jsx("div", { className: "avatar-picker-grid", children: AVATAR_OPTIONS.map((icon) => (_jsx("button", { type: "button", className: "avatar-picker-option", onClick: () => {
+                                                                setAvatarIconDraft(icon);
+                                                                setAvatarImageData('');
+                                                                setAvatarMenuOpen(false);
+                                                            }, children: icon }, icon))) }), _jsxs("label", { className: "avatar-picker-upload", children: [_jsx("input", { type: "file", accept: "image/*", onChange: handleAvatarUpload }), "Upload custom image"] })] }))] }), _jsx("button", { type: "button", className: "profile-partial-save-button avatar-update-button", onClick: () => void saveAvatar(), disabled: loading, children: loading ? 'Updating…' : 'Update' })] })), !isProfileCollapsed && profile.isObserver ? (_jsxs("div", { className: "profile-field", children: [_jsx("label", { children: "Observer mode" }), _jsx("p", { children: "You are viewing the beach without a stored profile." })] })) : null, !isProfileCollapsed && !profile.isObserver ? (_jsxs("form", { id: "profile-editor-body", onSubmit: saveProfile, children: [error && _jsx("div", { className: "error", role: "alert", children: error }), _jsxs("div", { className: "profile-field", children: [_jsx("label", { children: "Reading scene" }), _jsx("div", { className: "scene-option-buttons", role: "group", "aria-label": "Reading scene options", children: SCENE_OPTIONS.map((option) => (_jsxs("button", { type: "button", className: `scene-option-button ${(profileForm.backgroundScene || profile?.backgroundScene || 'ocean-beach') === option.value ? 'scene-option-button-active' : ''}`, onClick: () => {
                                                         setProfileForm((current) => ({
                                                             ...current,
                                                             backgroundScene: option.value,
@@ -3163,13 +3266,13 @@ function App() {
                                                         event.preventDefault();
                                                         void submitChatMessage();
                                                     }
-                                                }, maxLength: 800, rows: 3, placeholder: "Chat about a book... (Enter to send, Shift+Enter for a new line)" }), _jsxs("div", { className: "bulletin-image-upload-row", children: [_jsx("label", { className: "bulletin-image-upload-button", htmlFor: "chatImageUpload", children: "Add image" }), _jsx("input", { id: "chatImageUpload", className: "bulletin-image-upload-input", type: "file", accept: "image/*", onChange: handleChatImageUpload }), chatImageDraft && (_jsx("button", { type: "button", className: "bulletin-image-remove-button", onClick: () => setChatImageDraft(''), children: "Remove image" }))] }), chatImageDraft && (_jsx("button", { type: "button", className: "bulletin-image-preview-card", onClick: () => setExpandedBulletinImage(chatImageDraft), "aria-label": "Open selected chat image", children: _jsx("img", { className: "bulletin-image-preview", src: chatImageDraft, alt: "Selected chat upload" }) })), _jsxs("div", { className: "bulletin-composer-actions", children: [_jsxs("span", { className: "bulletin-char-count", children: [chatDraft.trim().length, "/800"] }), _jsx("button", { type: "submit", disabled: isPostingChat || (!chatDraft.trim() && !chatImageDraft), children: isPostingChat ? 'Posting…' : 'Post' })] })] })] }))] })), _jsxs("section", { className: `bulletin-board ${isBulletinCollapsed ? 'bulletin-board-collapsed' : ''}`, "aria-label": "Daily bulletin board", children: [_jsxs("div", { className: "bulletin-board-header", children: [_jsxs("div", { className: "bulletin-board-header-main", children: [_jsx("h3", { children: "Daily Bulletin Board" }), _jsx("p", { children: "Posts stay for two days. Newest posts appear first." })] }), _jsx("button", { type: "button", className: "profile-collapse-button", onClick: () => setIsBulletinCollapsed((current) => !current), "aria-expanded": !isBulletinCollapsed, "aria-controls": "bulletin-board-body", "aria-label": isBulletinCollapsed ? 'Expand bulletin board' : 'Minimize bulletin board', title: isBulletinCollapsed ? 'Expand bulletin board' : 'Minimize bulletin board', children: isBulletinCollapsed ? '▢' : '—' })] }), !isBulletinCollapsed && (_jsxs("div", { id: "bulletin-board-body", className: "bulletin-board-body", children: [_jsx("div", { className: "bulletin-feed", role: "feed", "aria-live": "polite", children: bulletinPosts.length === 0 ? (_jsx("p", { className: "bulletin-empty", children: "No posts yet today. Be the first to share." })) : (bulletinPosts.map((post) => {
+                                                }, maxLength: 800, rows: 3, placeholder: "Chat about a book... (Enter to send, Shift+Enter for a new line)" }), _jsxs("div", { className: "bulletin-image-upload-row", children: [_jsx("label", { className: "bulletin-image-upload-button", htmlFor: "chatImageUpload", children: "Add image" }), _jsx("input", { id: "chatImageUpload", className: "bulletin-image-upload-input", type: "file", accept: "image/*", onChange: handleChatImageUpload }), chatImageDraft && (_jsx("button", { type: "button", className: "bulletin-image-remove-button", onClick: () => setChatImageDraft(''), children: "Remove image" }))] }), chatImageDraft && (_jsx("button", { type: "button", className: "bulletin-image-preview-card", onClick: () => setExpandedBulletinImage(chatImageDraft), "aria-label": "Open selected chat image", children: _jsx("img", { className: "bulletin-image-preview", src: chatImageDraft, alt: "Selected chat upload" }) })), _jsxs("div", { className: "bulletin-composer-actions", children: [_jsxs("span", { className: "bulletin-char-count", children: [chatDraft.trim().length, "/800"] }), _jsx("button", { type: "submit", disabled: isPostingChat || (!chatDraft.trim() && !chatImageDraft), children: isPostingChat ? 'Posting…' : 'Post' })] })] })] }))] })), _jsxs("section", { ref: bulletinBoardRef, className: `bulletin-board ${isBulletinCollapsed ? 'bulletin-board-collapsed' : ''}`, "aria-label": "Daily bulletin board", children: [_jsxs("div", { className: "bulletin-board-header", children: [_jsxs("div", { className: "bulletin-board-header-main", children: [_jsx("h3", { children: "Daily Bulletin Board" }), _jsx("p", { children: "Posts stay for two days. Newest posts appear first." })] }), _jsx("button", { type: "button", className: "profile-collapse-button", onClick: () => setIsBulletinCollapsed((current) => !current), "aria-expanded": !isBulletinCollapsed, "aria-controls": "bulletin-board-body", "aria-label": isBulletinCollapsed ? 'Expand bulletin board' : 'Minimize bulletin board', title: isBulletinCollapsed ? 'Expand bulletin board' : 'Minimize bulletin board', children: isBulletinCollapsed ? '▢' : '—' })] }), !isBulletinCollapsed && (_jsxs("div", { id: "bulletin-board-body", className: "bulletin-board-body", children: [_jsx("div", { className: "bulletin-feed", role: "feed", "aria-live": "polite", children: bulletinPosts.length === 0 ? (_jsx("p", { className: "bulletin-empty", children: "No posts yet today. Be the first to share." })) : (bulletinPosts.map((post) => {
                                             const likeKey = `${post.dayKey}:${post.postId}`;
                                             const liked = likedBulletinSessionKeys.has(likeKey);
                                             const likePending = pendingBulletinLikeKey === likeKey;
                                             const deletePending = pendingBulletinDeleteKey === likeKey;
                                             const canDelete = profile?.username === post.author;
-                                            return (_jsxs("article", { className: "bulletin-post", role: "article", "aria-label": `Post ${post.postId}`, children: [_jsxs("div", { className: "bulletin-post-meta", children: [_jsxs("div", { className: "bulletin-author-wrap", children: [_jsx("span", { className: "bulletin-avatar", "aria-hidden": "true", children: post.avatarImageData ? (_jsx("img", { className: "bulletin-avatar-image", src: post.avatarImageData, alt: "" })) : (_jsx("span", { className: "bulletin-avatar-emoji", children: post.avatarIcon || '📚' })) }), _jsx("span", { className: "bulletin-author-name", children: post.author }), _jsxs("span", { className: "bulletin-post-id", children: ["#", post.postId] })] }), _jsx("span", { className: "bulletin-post-time", children: formatRelativeTime(post.createdAt, browserNow) })] }), _jsxs("div", { className: `bulletin-post-content ${post.imageData ? 'bulletin-post-content-has-image' : ''}`, children: [post.text && _jsx("p", { className: "bulletin-post-text", children: post.text }), post.imageData && (_jsx("button", { type: "button", className: "bulletin-post-image-button", onClick: () => setExpandedBulletinImage(post.imageData), "aria-label": `Open image from post ${post.postId}`, children: _jsx("img", { className: "bulletin-post-image", src: post.imageData, alt: `Bulletin post by ${post.author}` }) }))] }), _jsxs("div", { className: "bulletin-like-row", children: [canDelete && (_jsx("button", { type: "button", className: "bulletin-delete-button", onClick: (event) => deleteOwnBulletinPost(event, post), disabled: deletePending, "aria-label": "Delete this post", title: "Delete this post", children: deletePending ? '…' : '🗑️' })), _jsx("button", { type: "button", className: `bulletin-like-button ${liked ? 'bulletin-like-button-done' : ''}`, onClick: (event) => toggleBulletinPostLike(event, post), disabled: likePending || deletePending, "aria-label": liked ? 'Unlike this post' : 'Like this post', children: liked ? '♥' : '♡' }), _jsx("span", { className: "bulletin-like-count", "aria-live": "polite", children: post.likeCount })] })] }, `${post.dayKey}-${post.postId}`));
+                                            return (_jsxs("article", { "data-board-post-key": `${post.dayKey}:${post.postId}`, className: "bulletin-post", role: "article", "aria-label": `Post ${post.postId}`, children: [_jsxs("div", { className: "bulletin-post-meta", children: [_jsxs("div", { className: "bulletin-author-wrap", children: [_jsx("span", { className: "bulletin-avatar", "aria-hidden": "true", children: post.avatarImageData ? (_jsx("img", { className: "bulletin-avatar-image", src: post.avatarImageData, alt: "" })) : (_jsx("span", { className: "bulletin-avatar-emoji", children: post.avatarIcon || '📚' })) }), _jsx("span", { className: "bulletin-author-name", children: post.author }), _jsxs("span", { className: "bulletin-post-id", children: ["#", post.postId] })] }), _jsx("span", { className: "bulletin-post-time", children: formatRelativeTime(post.createdAt, browserNow) })] }), _jsxs("div", { className: `bulletin-post-content ${post.imageData ? 'bulletin-post-content-has-image' : ''}`, children: [post.text && _jsx("p", { className: "bulletin-post-text", children: post.text }), post.imageData && (_jsx("button", { type: "button", className: "bulletin-post-image-button", onClick: () => setExpandedBulletinImage(post.imageData), "aria-label": `Open image from post ${post.postId}`, children: _jsx("img", { className: "bulletin-post-image", src: post.imageData, alt: `Bulletin post by ${post.author}` }) }))] }), _jsxs("div", { className: "bulletin-like-row", children: [canDelete && (_jsx("button", { type: "button", className: "bulletin-delete-button", onClick: (event) => deleteOwnBulletinPost(event, post), disabled: deletePending, "aria-label": "Delete this post", title: "Delete this post", children: deletePending ? '…' : '🗑️' })), _jsx("button", { type: "button", className: `bulletin-like-button ${liked ? 'bulletin-like-button-done' : ''}`, onClick: (event) => toggleBulletinPostLike(event, post), disabled: likePending || deletePending, "aria-label": liked ? 'Unlike this post' : 'Like this post', children: liked ? '♥' : '♡' }), _jsx("span", { className: "bulletin-like-count", "aria-live": "polite", children: post.likeCount })] })] }, `${post.dayKey}-${post.postId}`));
                                         })) }), _jsxs("form", { className: "bulletin-composer", onSubmit: submitBulletinPost, children: [_jsx("label", { htmlFor: "bulletinText", children: "Post to today's board" }), _jsx("textarea", { id: "bulletinText", value: bulletinDraft, onChange: (event) => setBulletinDraft(event.target.value), maxLength: 800, rows: 3, placeholder: "Share a reading update, quote, quick note, or pair it with one image..." }), _jsxs("div", { className: "bulletin-image-upload-row", children: [_jsx("label", { className: "bulletin-image-upload-button", htmlFor: "bulletinImageUpload", children: "Add image" }), _jsx("input", { id: "bulletinImageUpload", className: "bulletin-image-upload-input", type: "file", accept: "image/*", onChange: handleBulletinImageUpload }), bulletinImageDraft && (_jsx("button", { type: "button", className: "bulletin-image-remove-button", onClick: () => setBulletinImageDraft(''), children: "Remove image" }))] }), bulletinImageDraft && (_jsx("button", { type: "button", className: "bulletin-image-preview-card", onClick: () => setExpandedBulletinImage(bulletinImageDraft), "aria-label": "Open selected bulletin image", children: _jsx("img", { className: "bulletin-image-preview", src: bulletinImageDraft, alt: "Selected bulletin upload" }) })), _jsxs("div", { className: "bulletin-composer-actions", children: [_jsxs("span", { className: "bulletin-char-count", children: [bulletinDraft.trim().length, "/800"] }), _jsx("button", { type: "submit", disabled: isPostingBulletin || (!bulletinDraft.trim() && !bulletinImageDraft), children: isPostingBulletin ? 'Posting…' : 'Post' })] })] })] }))] }), expandedBulletinImage && (_jsx("div", { className: "bulletin-image-modal", role: "dialog", "aria-modal": "true", "aria-label": "Bulletin image viewer", onClick: () => setExpandedBulletinImage(null), children: _jsxs("div", { className: "bulletin-image-modal-dialog", onClick: (event) => event.stopPropagation(), children: [_jsx("button", { type: "button", className: "bulletin-image-modal-close", onClick: () => setExpandedBulletinImage(null), "aria-label": "Close bulletin image", children: "\u2715" }), _jsx("img", { className: "bulletin-image-modal-image", src: expandedBulletinImage, alt: "Expanded bulletin post" })] }) })), _jsxs("section", { className: `stats-card ${isStatsCollapsed ? 'stats-card-collapsed' : ''}`, "aria-label": "Daily statistics", children: [_jsxs("div", { className: "stats-card-header", children: [_jsx("h3", { children: "Statistics" }), _jsx("button", { type: "button", className: "profile-collapse-button", onClick: () => setIsStatsCollapsed((current) => !current), "aria-expanded": !isStatsCollapsed, "aria-controls": "statistics-panel-body", "aria-label": isStatsCollapsed ? 'Expand statistics' : 'Minimize statistics', title: isStatsCollapsed ? 'Expand statistics' : 'Minimize statistics', children: isStatsCollapsed ? '▢' : '—' })] }), !isStatsCollapsed && (_jsxs("div", { id: "statistics-panel-body", className: "stats-grid", children: [_jsxs("div", { className: "stats-item", children: [_jsx("span", { className: "stats-label", children: "Daily visits" }), _jsx("span", { className: "stats-value", children: dailyVisits })] }), _jsxs("div", { className: "stats-item", children: [_jsx("span", { className: "stats-label", children: "Daily users" }), _jsx("span", { className: "stats-value", children: dailyUsers })] }), _jsxs("div", { className: "stats-item", children: [_jsx("span", { className: "stats-label", children: "Reading time (all)" }), _jsx("span", { className: "stats-value", children: formatMinutesToDuration(totalReadingMinutes) })] }), _jsxs("div", { className: "stats-item", children: [_jsx("span", { className: "stats-label", children: "Active users" }), _jsxs("span", { className: "stats-value", children: [activeReaderCount, " / ", activeReaderLimit] })] }), _jsxs("div", { className: "stats-item", children: [_jsx("span", { className: "stats-label", children: "Observers" }), _jsx("span", { className: "stats-value", children: observerCount })] })] })), !isStatsCollapsed && !profile.isObserver && (_jsxs("div", { className: "stats-day-streak", children: [_jsx("span", { className: "stats-label", children: "Day streak" }), _jsxs("span", { className: "stats-day-streak-value", children: [_jsx("span", { "aria-hidden": "true", children: "\uD83D\uDD25" }), Math.max(0, Math.floor(Number(profile.dayStreak) || 0))] })] })), !isStatsCollapsed && (_jsxs("div", { className: "stats-top-readers", children: [_jsx("span", { className: "stats-label", children: "Daily top readers" }), _jsx("ul", { className: "stats-top-readers-list", children: ['🥇', '🥈', '🥉'].map((medal, index) => {
                                             const reader = topDailyReaders[index];
                                             return (_jsxs("li", { className: "stats-top-readers-row", children: [_jsx("span", { className: "stats-top-readers-medal", "aria-hidden": "true", children: medal }), _jsx("span", { className: "stats-top-readers-name", children: reader?.username ?? '' })] }, medal));

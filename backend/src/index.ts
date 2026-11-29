@@ -362,6 +362,8 @@ app.put('/api/profile/:username', async (req, res) => {
       aboutMeLink: aboutMeLink !== undefined ? normalizeAboutMeLink(aboutMeLink) : profile.aboutMeLink,
       booksRead: booksRead !== undefined ? booksRead : profile.booksRead,
       readingGoal: readingGoal !== undefined ? readingGoal : profile.readingGoal,
+      bulletinLastViewedAt: profile.bulletinLastViewedAt,
+      bulletinLastViewedPostId: profile.bulletinLastViewedPostId,
       positionX: Number.isNaN(parsedPositionX) ? profile.positionX : parsedPositionX,
       positionY: Number.isNaN(parsedPositionY) ? profile.positionY : parsedPositionY,
       avatarIcon: parsedAvatarIcon,
@@ -569,6 +571,36 @@ app.delete('/api/profile/:username/books/:bookIndex/like', async (req, res) => {
     });
   } catch (error) {
     console.error('DELETE /api/profile/:username/books/:bookIndex/like error', error);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+app.post('/api/bulletin/read', async (req, res) => {
+  const username = String(req.body?.username || '').trim();
+  const createdAt = Number(req.body?.createdAt);
+  const postId = Number(req.body?.postId);
+  if (!username || !Number.isSafeInteger(createdAt) || createdAt < 0 || !Number.isSafeInteger(postId) || postId < 1) {
+    return res.status(400).json({ error: 'username, createdAt, and postId are required.' });
+  }
+
+  try {
+    const profile = await getProfile(username);
+    if (!profile) {
+      return res.status(404).json({ error: 'Profile not found.' });
+    }
+    const currentAt = profile.bulletinLastViewedAt ?? 0;
+    const currentPostId = profile.bulletinLastViewedPostId ?? 0;
+    const isNewer = createdAt > currentAt || (createdAt === currentAt && postId > currentPostId);
+    const updatedProfile = isNewer
+      ? await updateProfile({ ...profile, bulletinLastViewedAt: createdAt, bulletinLastViewedPostId: postId }, false)
+      : profile;
+    return res.json({
+      username,
+      bulletinLastViewedAt: updatedProfile.bulletinLastViewedAt ?? 0,
+      bulletinLastViewedPostId: updatedProfile.bulletinLastViewedPostId ?? 0,
+    });
+  } catch (error) {
+    console.error('POST /api/bulletin/read error', error);
     return res.status(500).json({ error: 'Internal server error' });
   }
 });

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import './App.css';
 
 type Profile = {
@@ -14,6 +14,8 @@ type Profile = {
   aboutMeLink?: string;
   booksRead?: number | null;
   readingGoal?: number | null;
+  bulletinLastViewedAt?: number;
+  bulletinLastViewedPostId?: number;
   favoriteAuthors: string[];
   status: string;
   positionX: number;
@@ -241,9 +243,10 @@ function isReaderBetweenBooks(reader: Pick<Profile, 'currentBookIndex' | 'curren
 function getTooltipPlacement(
   position: { x: number; y: number },
   sceneWidth: number,
+  tooltipHeight = 0,
 ): TooltipPlacement {
   const horizontalEdgeThreshold = 80;
-  const topEdgeThreshold = 92;
+  const topEdgeThreshold = Math.max(92, tooltipHeight + 12);
 
   const nearTop = position.y < topEdgeThreshold;
   const nearLeft = position.x < horizontalEdgeThreshold;
@@ -887,6 +890,7 @@ function App() {
   const [likedFeelingSessionKeys, setLikedFeelingSessionKeys] = useState<Set<string>>(new Set());
   const [pendingFeelingLikeKey, setPendingFeelingLikeKey] = useState<string | null>(null);
   const [bulletinPosts, setBulletinPosts] = useState<BulletinPost[]>([]);
+  const [unreadBulletinPostKeys, setUnreadBulletinPostKeys] = useState<Set<string>>(new Set());
   const [bulletinDraft, setBulletinDraft] = useState('');
   const [bulletinImageDraft, setBulletinImageDraft] = useState('');
   const [isPostingBulletin, setIsPostingBulletin] = useState(false);
@@ -910,6 +914,8 @@ function App() {
   const [isPostingChat, setIsPostingChat] = useState(false);
   const [isChatCollapsed, setIsChatCollapsed] = useState(false);
   const [chatPings, setChatPings] = useState<ChatPing[]>([]);
+  const bulletinBoardRef = useRef<HTMLElement>(null);
+  const bulletinPostTrackingRef = useRef<{ username: string; postKeys: Set<string> } | null>(null);
   const chatBoardRef = useRef<HTMLElement>(null);
   const chatFeedRef = useRef<HTMLDivElement>(null);
   const chatTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -1017,6 +1023,47 @@ function App() {
   useEffect(() => {
     profileRef.current = profile;
   }, [profile]);
+
+  useEffect(() => {
+    bulletinPostTrackingRef.current = null;
+    setUnreadBulletinPostKeys(new Set());
+  }, [profile?.username]);
+
+  useEffect(() => {
+    const board = bulletinBoardRef.current;
+    if (!profile || profile.isObserver || isBulletinCollapsed || !board || unreadBulletinPostKeys.size === 0) {
+      return;
+    }
+
+    const firstUnreadKey = Array.from(unreadBulletinPostKeys)[0];
+    const firstUnreadPost = bulletinPosts.find((post) => `${post.dayKey}:${post.postId}` === firstUnreadKey);
+    const unreadPost = Array.from(board.querySelectorAll<HTMLElement>('[data-board-post-key]'))
+      .find((post) => post.dataset.boardPostKey === firstUnreadKey);
+    if (!unreadPost || !firstUnreadPost) {
+      return;
+    }
+
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting && entry.intersectionRatio >= 0.1) {
+        setUnreadBulletinPostKeys((current) => {
+          const next = new Set(current);
+          next.delete(firstUnreadKey);
+          return next;
+        });
+        void fetch(apiUrl('/api/bulletin/read'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: profile.username,
+            createdAt: firstUnreadPost.createdAt,
+            postId: firstUnreadPost.postId,
+          }),
+        }).catch(() => undefined);
+      }
+    }, { threshold: 0.1 });
+    observer.observe(unreadPost);
+    return () => observer.disconnect();
+  }, [profile?.username, profile?.isObserver, isBulletinCollapsed, unreadBulletinPostKeys, bulletinPosts]);
 
   useEffect(() => {
     if (!profile) {
@@ -1750,6 +1797,33 @@ function App() {
         const normalized = data
           .map((entry) => normalizeBulletinPost(entry))
           .filter((entry): entry is BulletinPost => Boolean(entry));
+        const reader = profileRef.current;
+        if (reader && !reader.isObserver) {
+          const currentKeys = new Set(normalized.map((post) => `${post.dayKey}:${post.postId}`));
+          const tracking = bulletinPostTrackingRef.current;
+          if (!tracking || tracking.username !== reader.username) {
+            bulletinPostTrackingRef.current = { username: reader.username, postKeys: currentKeys };
+            const lastViewedAt = reader.bulletinLastViewedAt ?? 0;
+            const lastViewedPostId = reader.bulletinLastViewedPostId ?? 0;
+            const unreadKeys = normalized
+              .filter((post) => post.author !== reader.username
+                && (post.createdAt > lastViewedAt || (post.createdAt === lastViewedAt && post.postId > lastViewedPostId)))
+              .map((post) => `${post.dayKey}:${post.postId}`);
+            if (unreadKeys.length > 0) {
+              setUnreadBulletinPostKeys(new Set(unreadKeys));
+            }
+          } else {
+            const newPostKeys = normalized
+              .filter((post) => post.author !== reader.username && !tracking.postKeys.has(`${post.dayKey}:${post.postId}`))
+              .map((post) => `${post.dayKey}:${post.postId}`);
+            const knownPostKeys = new Set([...tracking.postKeys, ...currentKeys]);
+            bulletinPostTrackingRef.current = { username: reader.username, postKeys: knownPostKeys };
+            if (newPostKeys.length > 0) {
+              setUnreadBulletinPostKeys((current) => new Set([...current, ...newPostKeys]));
+            }
+            setUnreadBulletinPostKeys((current) => new Set([...current].filter((key) => currentKeys.has(key))));
+          }
+        }
         setBulletinPosts(normalized);
       })
       .catch(() => undefined);
@@ -1957,7 +2031,7 @@ function App() {
 
   const persistProfile = async (
     overrides: Partial<Profile> = {},
-    mode: 'all' | 'status' | 'books' | 'aboutMe' = 'all',
+    mode: 'all' | 'status' | 'books' | 'aboutMe' | 'avatar' = 'all',
   ) => {
     const currentProfile = profileRef.current ?? profile;
     const currentProfileForm = profileFormRef.current;
@@ -1983,6 +2057,7 @@ function App() {
     const shouldSendStatus = mode === 'all' || mode === 'status';
     const shouldSendFullProfile = mode === 'all';
     const shouldSendAboutMe = mode === 'all' || mode === 'aboutMe';
+    const shouldSendAvatar = mode === 'avatar';
 
     const normalizedBooks: ProfileBook[] = [];
     let safeCurrentBookIndex = clampBookIndex(currentProfileForm.editingBookIndex);
@@ -2065,6 +2140,11 @@ function App() {
       payload.avatarImageData = nextAvatarImageData;
       payload.positionX = overrides.positionX !== undefined ? overrides.positionX : normalizedAvatarPosition.x;
       payload.positionY = overrides.positionY !== undefined ? overrides.positionY : normalizedAvatarPosition.y;
+    }
+
+    if (shouldSendAvatar) {
+      payload.avatarIcon = nextAvatarIcon;
+      payload.avatarImageData = nextAvatarImageData;
     }
 
     if (shouldSendAboutMe) {
@@ -2163,6 +2243,9 @@ function App() {
           readingGoal: data?.readingGoal == null ? '' : String(data.readingGoal),
         }));
         setScenePreview(savedScene);
+      } else if (shouldSendAvatar) {
+        setAvatarIconDraft(data?.avatarIcon || nextAvatarIcon || currentProfile.avatarIcon || '📚');
+        setAvatarImageData(persistedAvatarImageData);
       } else if (shouldSendAboutMe) {
         setProfileForm((current) => ({
           ...current,
@@ -2200,6 +2283,14 @@ function App() {
       return;
     }
     await persistProfile({}, 'status');
+  };
+
+  const saveAvatar = async () => {
+    if (!profile || profile.isObserver) return;
+    await persistProfile({
+      avatarIcon: avatarIconDraft,
+      avatarImageData,
+    }, 'avatar');
   };
 
   const saveAboutMe = async () => {
@@ -2399,6 +2490,12 @@ function App() {
   useEffect(() => {
     setTooltipBookSelection(null);
   }, [activeTooltipUsername]);
+  const [tooltipHeight, setTooltipHeight] = useState(0);
+  useLayoutEffect(() => {
+    const tooltip = sceneRef.current?.querySelector<HTMLElement>('.avatar-tooltip');
+    const nextHeight = tooltip ? Math.ceil(tooltip.offsetHeight) : 0;
+    setTooltipHeight((current) => (current === nextHeight ? current : nextHeight));
+  });
   const isSceneExpanded = isSceneImmersive || isSceneNativeFullscreen;
 
   const safeEditingBookIndex = clampBookIndex(profileForm.editingBookIndex);
@@ -2487,7 +2584,7 @@ function App() {
   const scenePanelBackgroundImage = `${import.meta.env.BASE_URL}${selectedSceneOption.imagePath}`;
   const scenePanelOverlay = selectedSceneOption.overlay;
   const sceneWidth = sceneRef.current?.clientWidth ?? 640;
-  const currentTooltipClassName = tooltipPlacementClass(getTooltipPlacement(avatarPosition, sceneWidth));
+  const currentTooltipClassName = tooltipPlacementClass(getTooltipPlacement(avatarPosition, sceneWidth, tooltipHeight));
   const currentRatingValue = normalizeRating(editingBook.currentRating ?? 0);
   const ratingSliderStyle = {
     ['--rating-fill' as string]: `${(currentRatingValue / 5) * 100}%`,
@@ -2719,6 +2816,19 @@ function App() {
     }
     setChatPings([]);
     void fetch(apiUrl(`/api/chat/pings/${encodeURIComponent(profile.username)}?ts=${Date.now()}`), { method: 'DELETE' }).catch(() => undefined);
+  };
+
+  const openBulletinFromScene = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setIsBulletinCollapsed(false);
+    window.requestAnimationFrame(() => {
+      const board = bulletinBoardRef.current;
+      const firstUnreadKey = Array.from(unreadBulletinPostKeys)[0];
+      const unreadPost = board && Array.from(board.querySelectorAll<HTMLElement>('[data-board-post-key]'))
+        .find((post) => post.dataset.boardPostKey === firstUnreadKey);
+      (unreadPost ?? board)?.scrollIntoView({ behavior: 'smooth', block: unreadPost ? 'center' : 'start' });
+    });
   };
 
   const focusChatComposer = () => {
@@ -3248,7 +3358,7 @@ function App() {
                     ×
                   </button>
                 </div>
-                {reader.aboutMeBio?.trim() ? <p>{reader.aboutMeBio}</p> : <p className="about-me-empty">No bio added.</p>}
+                {reader.aboutMeBio?.trim() && <p>{reader.aboutMeBio}</p>}
                 {aboutMeLink && <a href={aboutMeLink} target="_blank" rel="noopener noreferrer">{aboutMeLink}</a>}
                 {hasReadingStatus && <p className="about-me-reading-status">{reader.booksRead ?? '-'} / {reader.readingGoal ?? '-'} books read</p>}
               </div>
@@ -3664,6 +3774,17 @@ function App() {
                 <div className="announcement-message">{announcementMessage}</div>
               </div>
             )}
+            {unreadBulletinPostKeys.size > 0 && (
+              <button
+                type="button"
+                className="bulletin-notification"
+                onClick={openBulletinFromScene}
+                aria-label="View new Daily Bulletin posts"
+              >
+                <span aria-hidden="true">🔔</span>
+                <span>Daily Bulletin</span>
+              </button>
+            )}
             {!profile.isObserver && (
               <div
                 className={`avatar-wrapper current-reader ${avatarPosition.x > sceneWidth - 220 ? 'avatar-name-left' : ''}`}
@@ -3714,7 +3835,7 @@ function App() {
             )}
             {otherReaders.map((reader) => {
               const renderedPosition = toRenderedPosition(reader.positionX, reader.positionY, sceneRef.current?.clientWidth ?? 640, sceneRef.current?.clientHeight ?? 520);
-              const tooltipClassName = tooltipPlacementClass(getTooltipPlacement(renderedPosition, sceneWidth));
+              const tooltipClassName = tooltipPlacementClass(getTooltipPlacement(renderedPosition, sceneWidth, tooltipHeight));
               const isNearRightEdge = renderedPosition.x > sceneWidth - 220;
               return (
                 <div
@@ -3754,46 +3875,6 @@ function App() {
             <div className="profile-card-header">
               <div className="profile-card-header-main">
                 <h2>{`${profile.username}'s profile`}</h2>
-                {!profile.isObserver && (
-                  <div className="profile-field avatar-field compact-avatar-field">
-                    <label>Avatar</label>
-                    <div className="avatar-picker-wrap">
-                      <button
-                        type="button"
-                        className="avatar-picker-button"
-                        onClick={() => setAvatarMenuOpen((current) => !current)}
-                        aria-expanded={avatarMenuOpen}
-                        aria-label="Choose avatar icon or upload image"
-                      >
-                        {avatarPreviewValue}
-                      </button>
-                      {avatarMenuOpen && (
-                        <div className="avatar-picker-menu" role="menu" aria-label="Avatar choices">
-                          <div className="avatar-picker-grid">
-                            {AVATAR_OPTIONS.map((icon) => (
-                              <button
-                                key={icon}
-                                type="button"
-                                className="avatar-picker-option"
-                                onClick={() => {
-                                  setAvatarIconDraft(icon);
-                                  setAvatarImageData('');
-                                  setAvatarMenuOpen(false);
-                                }}
-                              >
-                                {icon}
-                              </button>
-                            ))}
-                          </div>
-                          <label className="avatar-picker-upload">
-                            <input type="file" accept="image/*" onChange={handleAvatarUpload} />
-                            Upload custom image
-                          </label>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
               </div>
               <div className="profile-card-controls">
                 <button
@@ -3812,6 +3893,54 @@ function App() {
                 </button>
               </div>
             </div>
+            {!isProfileCollapsed && !profile.isObserver && (
+              <div className="profile-field avatar-field compact-avatar-field">
+                <label>Avatar</label>
+                <div className="avatar-picker-wrap">
+                  <button
+                    type="button"
+                    className="avatar-picker-button"
+                    onClick={() => setAvatarMenuOpen((current) => !current)}
+                    aria-expanded={avatarMenuOpen}
+                    aria-label="Choose avatar icon or upload image"
+                  >
+                    {avatarPreviewValue}
+                  </button>
+                  {avatarMenuOpen && (
+                    <div className="avatar-picker-menu" role="menu" aria-label="Avatar choices">
+                      <div className="avatar-picker-grid">
+                        {AVATAR_OPTIONS.map((icon) => (
+                          <button
+                            key={icon}
+                            type="button"
+                            className="avatar-picker-option"
+                            onClick={() => {
+                              setAvatarIconDraft(icon);
+                              setAvatarImageData('');
+                              setAvatarMenuOpen(false);
+                            }}
+                          >
+                            {icon}
+                          </button>
+                        ))}
+                      </div>
+                      <label className="avatar-picker-upload">
+                        <input type="file" accept="image/*" onChange={handleAvatarUpload} />
+                        Upload custom image
+                      </label>
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="profile-partial-save-button avatar-update-button"
+                  onClick={() => void saveAvatar()}
+                  disabled={loading}
+                >
+                  {loading ? 'Updating…' : 'Update'}
+                </button>
+              </div>
+            )}
             {!isProfileCollapsed && profile.isObserver ? (
               <div className="profile-field">
                 <label>Observer mode</label>
@@ -4527,7 +4656,7 @@ function App() {
             </section>
           )}
 
-          <section className={`bulletin-board ${isBulletinCollapsed ? 'bulletin-board-collapsed' : ''}`} aria-label="Daily bulletin board">
+          <section ref={bulletinBoardRef} className={`bulletin-board ${isBulletinCollapsed ? 'bulletin-board-collapsed' : ''}`} aria-label="Daily bulletin board">
             <div className="bulletin-board-header">
               <div className="bulletin-board-header-main">
                 <h3>Daily Bulletin Board</h3>
@@ -4559,7 +4688,7 @@ function App() {
                       const deletePending = pendingBulletinDeleteKey === likeKey;
                       const canDelete = profile?.username === post.author;
                       return (
-                        <article key={`${post.dayKey}-${post.postId}`} className="bulletin-post" role="article" aria-label={`Post ${post.postId}`}>
+                        <article key={`${post.dayKey}-${post.postId}`} data-board-post-key={`${post.dayKey}:${post.postId}`} className="bulletin-post" role="article" aria-label={`Post ${post.postId}`}>
                           <div className="bulletin-post-meta">
                             <div className="bulletin-author-wrap">
                               <span className="bulletin-avatar" aria-hidden="true">

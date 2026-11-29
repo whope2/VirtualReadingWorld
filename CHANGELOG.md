@@ -2,6 +2,16 @@
 
 This project uses Semantic Versioning. Update `VERSION` and add an entry here before each cloud release.
 
+## 0.1.16 - 2026-11-28
+
+- Added a labeled Daily Bulletin bell in the scene that opens the board at unread posts and clears each alert when its post is viewed.
+- Persisted each reader's Bulletin read position so unread posts remain notified after leaving and rejoining, while viewed posts stay cleared.
+- Added an avatar-only Update button and stopped showing an empty-bio placeholder in the About me popup.
+
+## 0.1.15 - 2026-11-27
+
+- Scene tooltips now open below a reader's icon when they would not fit above it, so they are no longer cut off near the top edge.
+
 ## 0.1.14 - 2026-11-26
 
 - Added optional yearly books read and reading goal to About me.

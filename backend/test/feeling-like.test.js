@@ -24,6 +24,19 @@ process.env.DB_TYPE = 'sqlite';
   };
   try {
     const profile = (await request('/profile/feeling-test')).data;
+    const bulletinRead = await request('/bulletin/read', 'POST', {
+      username: 'feeling-test',
+      createdAt: 1795916778444,
+      postId: 7,
+    });
+    assert.equal(bulletinRead.status, 200);
+    const profileEdit = await request('/profile/feeling-test', 'PUT', { status: 'Reading' });
+    assert.equal(profileEdit.data.bulletinLastViewedAt, 1795916778444);
+    assert.equal(profileEdit.data.bulletinLastViewedPostId, 7);
+    const profileReload = await request('/profile/feeling-test');
+    assert.equal(profileReload.data.bulletinLastViewedAt, 1795916778444);
+    assert.equal(profileReload.data.bulletinLastViewedPostId, 7);
+
     const readingStatus = await request('/profile/feeling-test', 'PUT', { booksRead: 0, readingGoal: 24 });
     assert.equal(readingStatus.data.booksRead, 0);
     assert.equal(readingStatus.data.readingGoal, 24);
