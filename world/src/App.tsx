@@ -1365,7 +1365,7 @@ function App() {
       refreshSceneData(profile.username);
       const interval = window.setInterval(() => {
         refreshSceneData(profile.username);
-      }, 1000);
+      }, 5000);
       return () => window.clearInterval(interval);
     }
   }, [profile?.username]);

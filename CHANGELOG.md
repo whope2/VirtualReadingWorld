@@ -2,6 +2,10 @@
 
 This project uses Semantic Versioning. Update `VERSION` and add an entry here before each cloud release.
 
+## 0.1.18 - 2026-12-04
+
+- Reduced periodic scene refresh frequency from once per second to once every five seconds to lower network traffic.
+
 ## 0.1.17 - 2026-11-29
 
 - Added a Reply action to Bulletin posts that opens Live Book Chat with the author selected and a short post excerpt shown as context.
