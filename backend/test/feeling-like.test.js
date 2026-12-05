@@ -24,6 +24,30 @@ process.env.DB_TYPE = 'sqlite';
   };
   try {
     const profile = (await request('/profile/feeling-test')).data;
+    const checkRevalidation = async (endpoint, change) => {
+      const initial = await fetch(`${base}${endpoint}`);
+      assert.equal(initial.status, 200);
+      assert.equal(initial.headers.get('cache-control'), 'private, no-cache');
+      const etag = initial.headers.get('etag');
+      assert.ok(etag);
+      await initial.arrayBuffer();
+      const unchanged = await fetch(`${base}${endpoint}`, { headers: { 'If-None-Match': etag, 'Cache-Control': 'max-age=0' } });
+      assert.equal(unchanged.status, 304);
+      assert.equal((await unchanged.arrayBuffer()).byteLength, 0);
+      await change();
+      const changed = await fetch(`${base}${endpoint}`, { headers: { 'If-None-Match': etag, 'Cache-Control': 'max-age=0' } });
+      assert.equal(changed.status, 200);
+      assert.notEqual(changed.headers.get('etag'), etag);
+      return changed.json();
+    };
+    const changedProfiles = await checkRevalidation('/profiles', async () => {
+      assert.equal((await request('/profile/feeling-test', 'PUT', { status: 'Cache test' })).status, 200);
+    });
+    assert.ok(changedProfiles.some((entry) => entry.username === 'feeling-test' && entry.status === 'Cache test'));
+    const changedPosts = await checkRevalidation('/bulletin/posts', async () => {
+      assert.equal((await request('/bulletin/posts', 'POST', { author: 'feeling-test', text: 'Cache test' })).status, 201);
+    });
+    assert.ok(changedPosts.some((entry) => entry.text === 'Cache test'));
     const bulletinRead = await request('/bulletin/read', 'POST', {
       username: 'feeling-test',
       createdAt: 1795916778444,

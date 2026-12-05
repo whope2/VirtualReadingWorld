@@ -608,6 +608,7 @@ app.post('/api/bulletin/read', async (req, res) => {
 app.get('/api/bulletin/posts', async (_req, res) => {
   try {
     const posts = await listDailyBulletinPosts();
+    res.set('Cache-Control', 'private, no-cache');
     return res.json(posts);
   } catch (error) {
     console.error('GET /api/bulletin/posts error', error);
@@ -927,6 +928,7 @@ app.delete('/api/chat/pings/:username', async (req, res) => {
 app.get('/api/profiles', async (_req, res) => {
   try {
     const profiles = await listProfiles();
+    res.set('Cache-Control', 'private, no-cache');
     return res.json(profiles);
   } catch (error) {
     console.error('GET /api/profiles error', error);

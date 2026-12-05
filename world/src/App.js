@@ -1467,7 +1467,7 @@ function App() {
         }
     };
     const loadBulletinPosts = () => {
-        fetch(apiUrl(`/api/bulletin/posts?ts=${Date.now()}`), { cache: 'no-store' })
+        fetch(apiUrl('/api/bulletin/posts'))
             .then((res) => res.json())
             .then((data) => {
             if (!Array.isArray(data)) {
@@ -1632,7 +1632,7 @@ function App() {
         const requestVersion = ++pollVersionRef.current;
         const sceneWidth = sceneRef.current?.clientWidth ?? 640;
         const sceneHeight = sceneRef.current?.clientHeight ?? 520;
-        fetch(apiUrl(`/api/profiles?ts=${Date.now()}`), { cache: 'no-store' })
+        fetch(apiUrl('/api/profiles'))
             .then((res) => res.json())
             .then((data) => {
             if (requestVersion !== pollVersionRef.current) {

@@ -2,6 +2,10 @@
 
 This project uses Semantic Versioning. Update `VERSION` and add an entry here before each cloud release.
 
+## 0.1.19 - 2026-12-04
+
+- Revalidate cached profile and Bulletin responses to avoid repeatedly downloading unchanged data and images.
+
 ## 0.1.18 - 2026-12-04
 
 - Reduced periodic scene refresh frequency from once per second to once every five seconds to lower network traffic.
