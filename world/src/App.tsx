@@ -141,7 +141,6 @@ type ProfileBookDraft = {
 type TooltipPlacement = {
   vertical: 'top' | 'bottom' | 'side';
   horizontal: 'left' | 'center' | 'right';
-  maxWidth?: number;
   maxHeight?: number;
 };
 
@@ -249,7 +248,6 @@ function getTooltipPlacement(
   sceneWidth: number,
   sceneHeight: number,
   tooltipHeight = 0,
-  tooltipWidth = 0,
 ): TooltipPlacement {
   const horizontalEdgeThreshold = 80;
   const nearLeft = position.x < horizontalEdgeThreshold;
@@ -263,11 +261,9 @@ function getTooltipPlacement(
     const spaceLeft = position.x;
     const spaceRight = sceneWidth - (position.x + AVATAR_SIZE);
     const horizontal = spaceRight >= spaceLeft ? 'right' : 'left';
-    const availableWidth = Math.max(spaceLeft, spaceRight) - 8;
     return {
       vertical: 'side',
       horizontal,
-      maxWidth: Math.max(80, Math.min(320, availableWidth)),
       maxHeight: Math.max(120, sceneHeight - 16),
     };
   }
@@ -783,6 +779,15 @@ function formatProgressPercent(current: number | null | undefined, total: number
     return null;
   }
   return `${Math.min(100, Math.round((safeCurrent / safeTotal) * 100))}%`;
+}
+
+function readingGoalProgress(booksRead: number | string | null | undefined, readingGoal: number | string | null | undefined): number | null {
+  const goal = Number(readingGoal);
+  const read = Number(booksRead ?? 0);
+  if (!Number.isFinite(goal) || goal <= 0 || !Number.isFinite(read) || read < 0) {
+    return null;
+  }
+  return Math.min(100, Math.round((read / goal) * 100));
 }
 
 function progressLabel(mode: ProgressMode): string {
@@ -2510,15 +2515,11 @@ function App() {
   useEffect(() => {
     setTooltipBookSelection(null);
   }, [activeTooltipUsername]);
-  const [tooltipSize, setTooltipSize] = useState({ width: 0, height: 0 });
+  const [tooltipHeight, setTooltipHeight] = useState(0);
   useLayoutEffect(() => {
     const tooltip = sceneRef.current?.querySelector<HTMLElement>('.avatar-tooltip');
-    const nextSize = tooltip
-      ? { width: Math.ceil(tooltip.offsetWidth), height: Math.ceil(tooltip.offsetHeight) }
-      : { width: 0, height: 0 };
-    setTooltipSize((current) => (
-      current.width === nextSize.width && current.height === nextSize.height ? current : nextSize
-    ));
+    const nextHeight = tooltip ? Math.ceil(tooltip.offsetHeight) : 0;
+    setTooltipHeight((current) => current === nextHeight ? current : nextHeight);
   });
   const isSceneExpanded = isSceneImmersive || isSceneNativeFullscreen;
 
@@ -2610,7 +2611,8 @@ function App() {
   const scenePanelOverlay = selectedSceneOption.overlay;
   const sceneWidth = sceneRef.current?.clientWidth ?? 640;
   const sceneHeight = sceneRef.current?.clientHeight ?? 520;
-  const currentTooltipPlacement = getTooltipPlacement(avatarPosition, sceneWidth, sceneHeight, tooltipSize.height, tooltipSize.width);
+  const currentTooltipPlacement = getTooltipPlacement(avatarPosition, sceneWidth, sceneHeight, tooltipHeight);
+  const profileReadingProgress = readingGoalProgress(profileForm.booksRead, profileForm.readingGoal);
   const currentRatingValue = normalizeRating(editingBook.currentRating ?? 0);
   const ratingSliderStyle = {
     ['--rating-fill' as string]: `${(currentRatingValue / 5) * 100}%`,
@@ -3282,6 +3284,7 @@ function App() {
     const feelingAlreadyLiked = likedFeelingSessionKeys.has(feelingLikeKey);
     const aboutMeLink = safeExternalUrl(reader.aboutMeLink);
     const hasReadingStatus = reader.booksRead != null || reader.readingGoal != null;
+    const readingProgress = readingGoalProgress(reader.booksRead, reader.readingGoal);
     const hasAboutMe = Boolean(reader.aboutMeBio?.trim() || aboutMeLink || hasReadingStatus);
     const betweenBooksActive = !hasDisplayedBook || safeBookIndex === BETWEEN_BOOKS_INDEX
       || (typeof currentBookDetails?.title === 'string' && currentBookDetails.title.trim().toLowerCase() === BETWEEN_BOOKS_TITLE.toLowerCase());
@@ -3295,7 +3298,6 @@ function App() {
       <div
         className={`avatar-tooltip ${tooltipPlacementClass(tooltipPlacement)}`}
         style={tooltipPlacement.vertical === 'side' ? {
-          maxWidth: tooltipPlacement.maxWidth,
           maxHeight: tooltipPlacement.maxHeight,
           overflowY: 'auto',
           overflowX: 'hidden',
@@ -3418,6 +3420,12 @@ function App() {
                 {reader.aboutMeBio?.trim() && <p>{reader.aboutMeBio}</p>}
                 {aboutMeLink && <a href={aboutMeLink} target="_blank" rel="noopener noreferrer">{aboutMeLink}</a>}
                 {hasReadingStatus && <p className="about-me-reading-status">{reader.booksRead ?? '-'} / {reader.readingGoal ?? '-'} books read</p>}
+                {readingProgress !== null && (
+                  <div className="reading-goal-progress reading-goal-progress-tooltip" role="progressbar" aria-label="Reading goal progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={readingProgress}>
+                    <span className="reading-goal-progress-fill" style={{ width: `${readingProgress}%` }} />
+                    <span className="reading-goal-progress-label">{readingProgress}%</span>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -3892,7 +3900,7 @@ function App() {
             )}
             {otherReaders.map((reader) => {
               const renderedPosition = toRenderedPosition(reader.positionX, reader.positionY, sceneRef.current?.clientWidth ?? 640, sceneRef.current?.clientHeight ?? 520);
-              const tooltipPlacement = getTooltipPlacement(renderedPosition, sceneWidth, sceneHeight, tooltipSize.height, tooltipSize.width);
+              const tooltipPlacement = getTooltipPlacement(renderedPosition, sceneWidth, sceneHeight, tooltipHeight);
               const isNearRightEdge = renderedPosition.x > sceneWidth - 220;
               return (
                 <div
@@ -4151,6 +4159,12 @@ function App() {
                       }} />
                     </div>
                   </div>
+                  {profileReadingProgress !== null && (
+                    <div className="reading-goal-progress reading-goal-progress-editor" role="progressbar" aria-label="Reading goal progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={profileReadingProgress}>
+                      <span className="reading-goal-progress-fill" style={{ width: `${profileReadingProgress}%` }} />
+                      <span className="reading-goal-progress-label">{profileReadingProgress}% of goal</span>
+                    </div>
+                  )}
                   <div className="profile-section-action-row">
                     <button
                       type="button"

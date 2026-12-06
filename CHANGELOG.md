@@ -2,6 +2,11 @@
 
 This project uses Semantic Versioning. Update `VERSION` and add an entry here before each cloud release.
 
+## 0.1.20 - 2026-12-06
+
+- Added reading-goal progress bars to the profile editor and scene About Me popup.
+- Kept the scene tooltip width consistent when it moves beside an avatar.
+
 ## 0.1.19 - 2026-12-04
 
 - Revalidate cached profile and Bulletin responses to avoid repeatedly downloading unchanged data and images.
