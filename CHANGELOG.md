@@ -2,6 +2,11 @@
 
 This project uses Semantic Versioning. Update `VERSION` and add an entry here before each cloud release.
 
+## 0.1.21 - 2026-12-11
+
+- Added a chat action to other readers' status badges with the status included as conversation context.
+- Kept open scene tooltips above overlapping reader status badges.
+
 ## 0.1.20 - 2026-12-06
 
 - Added reading-goal progress bars to the profile editor and scene About Me popup.

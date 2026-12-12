@@ -43,6 +43,7 @@ const BETWEEN_BOOKS_INDEX = 4;
 const BOOK_SLOT_COUNT = 4;
 const BETWEEN_BOOKS_TITLE = 'Between books';
 const BULLETIN_CHAT_CONTEXT_PREFIX = '[Bulletin reply] ';
+const STATUS_CHAT_CONTEXT_PREFIX = '[Status reply] ';
 const BOOK_SLOT_OPTIONS: Array<{ index: number; label: string }> = [
   { index: 0, label: 'Book 1' },
   { index: 1, label: 'Book 2' },
@@ -2645,6 +2646,17 @@ function App() {
           {liked ? '♥' : '♡'}
         </button>
         {count > 0 && <span className="status-like-count" aria-live="polite">{count}</span>}
+        {!isSelf && profile && !profile.isObserver && reader.status?.trim() && (
+          <button
+            type="button"
+            className="status-chat-button"
+            onClick={(event) => startChatAboutStatus(event, reader)}
+            aria-label={`Chat with ${reader.username} about their status`}
+            title="Chat about this status"
+          >
+            💬
+          </button>
+        )}
       </span>
     );
   };
@@ -2919,6 +2931,31 @@ function App() {
       contextLabel: `about Bulletin message ${quotedMessage}`,
     });
     setChatDraft('');
+    focusChatComposer();
+  };
+
+  const startChatAboutStatus = (event: React.MouseEvent<HTMLButtonElement>, reader: SceneReader) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const status = reader.status?.trim();
+    if (!profile || profile.isObserver || reader.username === profile.username || !status) {
+      return;
+    }
+
+    const context = `${STATUS_CHAT_CONTEXT_PREFIX}${status}`.slice(0, 160);
+    setIsChatCollapsed(false);
+    setChatTarget({
+      username: reader.username,
+      avatarIcon: reader.avatarIcon || '📚',
+      avatarImageData: reader.avatarImageData || '',
+      bookTitle: context,
+      contextLabel: `about Status “${context.slice(STATUS_CHAT_CONTEXT_PREFIX.length)}”`,
+    });
+    setPinnedReaderUsername(null);
+    setHoveredReaderUsername(null);
+    if (isSceneImmersive || isSceneNativeFullscreen) {
+      void exitSceneFullscreen();
+    }
     focusChatComposer();
   };
 
@@ -4572,6 +4609,8 @@ function App() {
                             <p className="chat-message-book">
                               {message.bookTitle.startsWith(BULLETIN_CHAT_CONTEXT_PREFIX)
                                 ? `about Bulletin message ${message.bookTitle.slice(BULLETIN_CHAT_CONTEXT_PREFIX.length)}`
+                                : message.bookTitle.startsWith(STATUS_CHAT_CONTEXT_PREFIX)
+                                  ? `about Status “${message.bookTitle.slice(STATUS_CHAT_CONTEXT_PREFIX.length)}”`
                                 : <>about Book &ldquo;{message.bookTitle}&rdquo;</>}
                             </p>
                           )}

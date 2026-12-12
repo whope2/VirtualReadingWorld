@@ -1086,6 +1086,10 @@ header .app-tagline {
   z-index: 20;
 }
 
+.avatar-wrapper:has(.avatar-tooltip) {
+  z-index: 21;
+}
+
 .avatar-anchor {
   position: relative;
   display: inline-flex;
@@ -1134,6 +1138,10 @@ header .app-tagline {
   font-size: 1.4rem;
   box-shadow: 0 18px 30px rgba(0, 0, 0, 0.12);
   overflow: visible;
+}
+
+.avatar:has(.avatar-tooltip) {
+  z-index: 5;
 }
 
 .avatar-image {
@@ -1339,6 +1347,19 @@ header .app-tagline {
   color: #4f6480;
   font-size: 0.72rem;
   font-weight: 700;
+}
+
+.status-chat-button {
+  width: auto;
+  min-width: 0;
+  margin: 0 0 0 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 0.8rem;
+  line-height: 1;
+  cursor: pointer;
 }
 
 .avatar-tooltip {
