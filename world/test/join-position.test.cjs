@@ -1,0 +1,33 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const ts = require('typescript');
+const vm = require('node:vm');
+
+const source = fs.readFileSync(path.join(__dirname, '../src/joinPosition.ts'), 'utf8');
+const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+const moduleExports = {};
+vm.runInNewContext(compiled, { exports: moduleExports, Math, Infinity });
+const choose = moduleExports.chooseJoinPosition;
+const distance = (first, second) => Math.hypot(first.x - second.x, first.y - second.y);
+
+const preferred = { x: 200, y: 200 };
+const unchanged = choose(preferred, [{ position: { x: 400, y: 320 }, labelLength: 10 }], 640, 520, 48, 10);
+assert.equal(unchanged.x, preferred.x);
+assert.equal(unchanged.y, preferred.y);
+const occupied = [preferred, { x: 240, y: 240 }];
+const moved = choose(preferred, occupied.map((position) => ({ position, labelLength: 10 })), 640, 520, 48, 10);
+assert.ok(occupied.every((other) => distance(moved, other) >= 60));
+assert.ok(moved.x >= 0 && moved.x <= 592 && moved.y >= 0 && moved.y <= 472);
+const badgeOverlap = choose({ x: 320, y: 100 }, [{ position: { x: 150, y: 100 }, labelLength: 25 }], 640, 520, 48, 20);
+assert.ok(badgeOverlap.x !== 320 || badgeOverlap.y !== 100);
+const rightEdgeOverlap = choose({ x: 440, y: 100 }, [{ position: { x: 550, y: 100 }, labelLength: 30 }], 640, 520, 48, 20);
+assert.ok(rightEdgeOverlap.x !== 440 || rightEdgeOverlap.y !== 100);
+const crowded = choose({ x: 0, y: 0 }, [{ position: { x: 0, y: 0 }, labelLength: 10 }], 58, 58, 48, 10);
+assert.ok(crowded.x >= 0 && crowded.x <= 10 && crowded.y >= 0 && crowded.y <= 10);
+const badgeCrowded = choose({ x: 0, y: 0 }, [{ position: { x: 0, y: 0 }, labelLength: 100 }], 168, 48, 48, 100);
+assert.ok(Math.abs(badgeCrowded.x) >= 48, 'avoid icon overlap even when badges must overlap');
+const iconCrowded = choose({ x: 0, y: 0 }, [{ position: { x: 0, y: 0 }, labelLength: 10 }], 58, 58, 48, 10);
+assert.equal(iconCrowded.x, 10);
+assert.equal(iconCrowded.y, 10);
+console.log('join position tests passed');

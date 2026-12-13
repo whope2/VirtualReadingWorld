@@ -593,6 +593,7 @@ header .app-tagline {
 }
 
 .reading-goal-progress-editor {
+  height: 24px;
   margin-top: 10px;
   background: #dbe5ed;
   color: #20394c;
@@ -1003,6 +1004,10 @@ header .app-tagline {
 
   .scene-image.scene-image-left-focus {
     object-position: 22% center;
+  }
+
+  .scene-image.scene-image-holiday-focus {
+    object-position: 75% center;
   }
 
   .scene-panel-immersive,
@@ -1900,15 +1905,17 @@ header .app-tagline {
 .scene-option-buttons {
   width: 100%;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   grid-template-rows: repeat(2, minmax(0, 1fr));
   gap: 4px;
 }
 
 .scene-option-button {
   width: 100%;
+  min-width: 0;
+  min-height: 36px;
   margin: 0;
-  padding: 7px 4px;
+  padding: 7px 2px;
   border-radius: 10px;
   border: 1px solid rgba(29, 41, 63, 0.12);
   background: #f4f7fc;
@@ -1921,7 +1928,7 @@ header .app-tagline {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 2px;
 }
 
 .scene-option-button-main {
@@ -1940,7 +1947,30 @@ header .app-tagline {
   font-size: 0.85rem;
 }
 
-.scene-option-button:hover {
+@media (max-width: 480px) {
+  .scene-option-buttons {
+    gap: 2px;
+  }
+
+  .scene-option-button {
+    padding: 7px 1px;
+    font-size: 0.62rem;
+    gap: 1px;
+  }
+
+  .scene-option-button-badge {
+    font-size: 0.65rem;
+  }
+}
+
+@media (max-width: 360px) {
+  .scene-option-buttons {
+    width: calc(100% + 12px);
+    margin-inline: -6px;
+  }
+}
+
+.scene-option-button:not(.scene-option-button-active):hover {
   background: #e9f0fb;
 }
 

@@ -283,7 +283,7 @@ app.put('/api/profile/:username', async (req, res) => {
     const parsedAvatarIcon = typeof avatarIcon === 'string' && avatarIcon.trim() ? avatarIcon : profile.avatarIcon;
     const parsedAvatarImageData = typeof avatarImageData === 'string' ? avatarImageData : profile.avatarImageData || '';
     const parsedBackgroundScene = typeof backgroundScene === 'string' && backgroundScene.trim()
-      ? (['sunrise', 'ocean-beach', 'lush-forest', 'mountain-range', 'lake', 'library', 'rain'].includes(backgroundScene) ? backgroundScene : profile.backgroundScene)
+      ? (['sunrise', 'ocean-beach', 'lush-forest', 'mountain-range', 'lake', 'library', 'rain', 'holiday', 'cafe'].includes(backgroundScene) ? backgroundScene : profile.backgroundScene)
       : profile.backgroundScene;
     const parsedProgressMode = progressMode === 'audio' || progressMode === 'pages'
       ? progressMode

@@ -77,7 +77,7 @@ function normalizeRecentStatuses(value: unknown): string[] {
 }
 
 function normalizeBackgroundScene(value: unknown): string {
-  if (value === 'sunrise' || value === 'lush-forest' || value === 'mountain-range' || value === 'ocean-beach' || value === 'lake' || value === 'library' || value === 'rain') {
+  if (value === 'sunrise' || value === 'lush-forest' || value === 'mountain-range' || value === 'ocean-beach' || value === 'lake' || value === 'library' || value === 'rain' || value === 'holiday' || value === 'cafe') {
     return String(value);
   }
   return 'ocean-beach';

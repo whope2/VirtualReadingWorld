@@ -1,5 +1,6 @@
 import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { chooseJoinPosition } from './joinPosition';
 import './App.css';
 const AVATAR_SIZE = 48;
 const DEFAULT_POSITION = { x: 50, y: 50 };
@@ -55,6 +56,13 @@ const SCENE_OPTIONS = [
         overlay: 'linear-gradient(135deg, rgba(20, 41, 69, 0.25), rgba(120, 132, 154, 0.2))',
     },
     {
+        label: 'Holiday',
+        shortLabel: 'Holiday',
+        value: 'holiday',
+        imagePath: 'holiday.jpeg',
+        overlay: 'linear-gradient(135deg, rgba(12, 40, 42, 0.08), rgba(28, 62, 65, 0.08))',
+    },
+    {
         label: 'Lake',
         shortLabel: 'Lake',
         value: 'lake',
@@ -67,6 +75,13 @@ const SCENE_OPTIONS = [
         value: 'library',
         imagePath: 'library.jpg',
         overlay: 'linear-gradient(135deg, rgba(64, 42, 24, 0.26), rgba(132, 98, 62, 0.22))',
+    },
+    {
+        label: 'Café',
+        shortLabel: 'Café',
+        value: 'cafe',
+        imagePath: 'cafe.jpeg',
+        overlay: 'linear-gradient(135deg, rgba(24, 30, 25, 0.08), rgba(24, 30, 25, 0.08))',
     },
     {
         label: 'Rain',
@@ -1322,7 +1337,7 @@ function App() {
             // ignore login timestamp sync failures for now; the app still shows the active reader.
         }
     };
-    const loadProfile = (name) => {
+    const loadProfile = (name, avoidOverlap = false) => {
         const sessionVersion = ++sessionVersionRef.current;
         setLoading(true);
         setError('');
@@ -1334,7 +1349,7 @@ function App() {
             }
             return data;
         })
-            .then((data) => {
+            .then(async (data) => {
             if (sessionVersion !== sessionVersionRef.current) {
                 return { joined: false };
             }
@@ -1352,6 +1367,36 @@ function App() {
                 localStorage.removeItem('vwr-login-mode');
                 localStorage.removeItem('vwr-avatar-position');
                 return { joined: false, reason: 'error', error: errorMessage };
+            }
+            if (avoidOverlap) {
+                try {
+                    const response = await fetch(apiUrl(`/api/profiles?ts=${Date.now()}`), { cache: 'no-store' });
+                    const readers = response.ok ? await response.json() : null;
+                    if (sessionVersion !== sessionVersionRef.current)
+                        return { joined: false };
+                    if (Array.isArray(readers)) {
+                        const sceneWidth = sceneRef.current?.clientWidth ?? Math.min(1200, Math.max(0, window.innerWidth - 48));
+                        const sceneHeight = sceneRef.current?.clientHeight ?? Math.max(520, sceneWidth * 10 / 16);
+                        const preferred = toRenderedPosition(normalizeIncomingPosition(data.positionX), normalizeIncomingPosition(data.positionY), sceneWidth, sceneHeight);
+                        const occupied = readers.filter((reader) => reader?.username && reader.username !== name).map((reader) => ({ position: toRenderedPosition(normalizeIncomingPosition(reader.positionX), normalizeIncomingPosition(reader.positionY), sceneWidth, sceneHeight), labelLength: formatReaderBadgeLabel(reader.username, reader.status).length }));
+                        const next = chooseJoinPosition(preferred, occupied, sceneWidth, sceneHeight, AVATAR_SIZE, formatReaderBadgeLabel(name, data.status).length);
+                        if (next.x !== preferred.x || next.y !== preferred.y) {
+                            const position = toStoredPosition(next, sceneWidth, sceneHeight);
+                            const update = await fetch(apiUrl(`/api/profile/${encodeURIComponent(name)}?ts=${Date.now()}`), {
+                                method: 'PUT',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ positionX: position.x, positionY: position.y }),
+                            });
+                            if (update.ok) {
+                                data.positionX = position.x;
+                                data.positionY = position.y;
+                            }
+                        }
+                    }
+                }
+                catch { }
+                if (sessionVersion !== sessionVersionRef.current)
+                    return { joined: false };
             }
             setError('');
             localStorage.setItem('vwr-login-mode', 'reader');
@@ -2068,7 +2113,7 @@ function App() {
         localStorage.setItem('vwr-login-mode', 'reader');
         setError('');
         try {
-            const loginResult = await loadProfile(trimmed);
+            const loginResult = await loadProfile(trimmed, true);
             if (loginResult.joined) {
                 void registerDailyVisit(trimmed);
             }
@@ -2860,6 +2905,9 @@ function App() {
         const alreadyLiked = likedBookSessionKeys.has(likeSessionKey);
         const isPending = pendingLikeKey === likeSessionKey;
         const likeDisabled = !profile || profile.isObserver || isPending || betweenBooksActive;
+        if (betweenBooksActive && !hasAboutMe) {
+            return null;
+        }
         return (_jsxs("div", { className: `avatar-tooltip ${tooltipPlacementClass(tooltipPlacement)}`, style: tooltipPlacement.vertical === 'side' ? {
                 maxHeight: tooltipPlacement.maxHeight,
                 overflowY: 'auto',
@@ -3131,7 +3179,7 @@ function App() {
         stopForestSound();
         stopRainSound();
     }, []);
-    return (_jsxs("div", { className: "app-shell", children: [_jsxs("header", { children: [_jsx("h1", { children: "Virtual Reading World" }), _jsx("p", { className: "app-tagline", children: "Choose your spot, update your status, and read." })] }), !profile ? (_jsxs(_Fragment, { children: [_jsxs("main", { className: "card", children: [_jsxs("form", { onSubmit: handleSubmit, children: [_jsx("label", { htmlFor: "username", children: "Enter a reader display name" }), _jsx("input", { id: "username", value: username, onChange: (event) => setUsername(event.target.value), placeholder: "reader123", autoFocus: true }), _jsx("button", { type: "submit", disabled: loading, children: loading ? 'Loading…' : 'Continue' })] }), error && _jsx("div", { className: "error", children: error })] }), _jsxs("div", { className: "login-links", "aria-label": "External links", children: [_jsx("a", { href: "https://www.threads.com/@tothemax2050", target: "_blank", rel: "noreferrer", "aria-label": "Open Threads page", title: "My @Tothemax2050 Threads Page", children: _jsx("img", { className: "login-link-threads-icon", src: `${import.meta.env.BASE_URL}Threads.webp`, alt: "" }) }), _jsx("a", { href: "https://readingisalifestyle.com", target: "_blank", rel: "noreferrer", "aria-label": "Open home page", title: "My Reading Is A Lifestyle Homepage", className: "login-link-image-link", children: _jsx("img", { className: "login-link-home-image", src: `${import.meta.env.BASE_URL}homepage.webp`, alt: "" }) })] })] })) : (_jsxs("div", { className: `scene-shell ${isSceneExpanded ? 'scene-shell-immersive' : ''}`, children: [_jsxs("section", { className: `scene-panel ${isSceneExpanded ? 'scene-panel-immersive' : ''}`, ref: sceneRef, onClick: handleSceneClick, children: [_jsx("img", { className: `scene-image ${selectedSceneOption.value === 'sunrise' || selectedSceneOption.value === 'night' ? 'scene-image-left-focus' : ''}`, src: scenePanelBackgroundImage, alt: "" }), _jsx("div", { className: "scene-overlay", style: { background: scenePanelOverlay } }), _jsx("button", { type: "button", className: "scene-fullscreen-toggle", onClick: (event) => {
+    return (_jsxs("div", { className: "app-shell", children: [_jsxs("header", { children: [_jsx("h1", { children: "Virtual Reading World" }), _jsx("p", { className: "app-tagline", children: "Choose your spot, update your status, and read." })] }), !profile ? (_jsxs(_Fragment, { children: [_jsxs("main", { className: "card", children: [_jsxs("form", { onSubmit: handleSubmit, children: [_jsx("label", { htmlFor: "username", children: "Enter a reader display name" }), _jsx("input", { id: "username", value: username, onChange: (event) => setUsername(event.target.value), placeholder: "reader123", autoFocus: true }), _jsx("button", { type: "submit", disabled: loading, children: loading ? 'Loading…' : 'Continue' })] }), error && _jsx("div", { className: "error", children: error })] }), _jsxs("div", { className: "login-links", "aria-label": "External links", children: [_jsx("a", { href: "https://www.threads.com/@tothemax2050", target: "_blank", rel: "noreferrer", "aria-label": "Open Threads page", title: "My @Tothemax2050 Threads Page", children: _jsx("img", { className: "login-link-threads-icon", src: `${import.meta.env.BASE_URL}Threads.webp`, alt: "" }) }), _jsx("a", { href: "https://readingisalifestyle.com", target: "_blank", rel: "noreferrer", "aria-label": "Open home page", title: "My Reading Is A Lifestyle Homepage", className: "login-link-image-link", children: _jsx("img", { className: "login-link-home-image", src: `${import.meta.env.BASE_URL}homepage.webp`, alt: "" }) })] })] })) : (_jsxs("div", { className: `scene-shell ${isSceneExpanded ? 'scene-shell-immersive' : ''}`, children: [_jsxs("section", { className: `scene-panel ${isSceneExpanded ? 'scene-panel-immersive' : ''}`, ref: sceneRef, onClick: handleSceneClick, children: [_jsx("img", { className: `scene-image ${selectedSceneOption.value === 'sunrise' || selectedSceneOption.value === 'night' ? 'scene-image-left-focus' : selectedSceneOption.value === 'holiday' ? 'scene-image-holiday-focus' : ''}`, src: scenePanelBackgroundImage, alt: "" }), _jsx("div", { className: "scene-overlay", style: { background: scenePanelOverlay } }), _jsx("button", { type: "button", className: "scene-fullscreen-toggle", onClick: (event) => {
                                     event.preventDefault();
                                     event.stopPropagation();
                                     void toggleSceneFullscreen();

@@ -2,6 +2,17 @@
 
 This project uses Semantic Versioning. Update `VERSION` and add an entry here before each cloud release.
 
+## 0.1.23 - 2026-12-13
+
+- Added Holiday and Café reading scenes with a compact two-row selector and adjusted the Holiday image on phones.
+- Improved selected scene button contrast and increased the profile reading-goal progress bar height.
+- Hide reader tooltips when there are no book or About Me details to display.
+
+## 0.1.22 - 2026-12-12
+
+- Place joining readers away from other icons and status badges when possible, prioritizing icons in crowded scenes.
+- Keep manual movement unrestricted after joining.
+
 ## 0.1.21 - 2026-12-11
 
 - Added a chat action to other readers' status badges with the status included as conversation context.

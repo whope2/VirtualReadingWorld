@@ -24,6 +24,12 @@ process.env.DB_TYPE = 'sqlite';
   };
   try {
     const profile = (await request('/profile/feeling-test')).data;
+    const holidayScene = await request('/profile/feeling-test', 'PUT', { backgroundScene: 'holiday' });
+    assert.equal(holidayScene.data.backgroundScene, 'holiday');
+    assert.equal((await request('/profile/feeling-test')).data.backgroundScene, 'holiday');
+    const cafeScene = await request('/profile/feeling-test', 'PUT', { backgroundScene: 'cafe' });
+    assert.equal(cafeScene.data.backgroundScene, 'cafe');
+    assert.equal((await request('/profile/feeling-test')).data.backgroundScene, 'cafe');
     const checkRevalidation = async (endpoint, change) => {
       const initial = await fetch(`${base}${endpoint}`);
       assert.equal(initial.status, 200);

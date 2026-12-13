@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { chooseJoinPosition } from './joinPosition';
 import './App.css';
 
 type Profile = {
@@ -89,6 +90,13 @@ const SCENE_OPTIONS: SceneOption[] = [
     overlay: 'linear-gradient(135deg, rgba(20, 41, 69, 0.25), rgba(120, 132, 154, 0.2))',
   },
   {
+    label: 'Holiday',
+    shortLabel: 'Holiday',
+    value: 'holiday',
+    imagePath: 'holiday.jpeg',
+    overlay: 'linear-gradient(135deg, rgba(12, 40, 42, 0.08), rgba(28, 62, 65, 0.08))',
+  },
+  {
     label: 'Lake',
     shortLabel: 'Lake',
     value: 'lake',
@@ -101,6 +109,13 @@ const SCENE_OPTIONS: SceneOption[] = [
     value: 'library',
     imagePath: 'library.jpg',
     overlay: 'linear-gradient(135deg, rgba(64, 42, 24, 0.26), rgba(132, 98, 62, 0.22))',
+  },
+  {
+    label: 'Café',
+    shortLabel: 'Café',
+    value: 'cafe',
+    imagePath: 'cafe.jpeg',
+    overlay: 'linear-gradient(135deg, rgba(24, 30, 25, 0.08), rgba(24, 30, 25, 0.08))',
   },
   {
     label: 'Rain',
@@ -1652,7 +1667,7 @@ function App() {
     }
   };
 
-  const loadProfile = (name: string): Promise<{ joined: boolean; reason?: 'active-limit' | 'error'; error?: string }> => {
+  const loadProfile = (name: string, avoidOverlap = false): Promise<{ joined: boolean; reason?: 'active-limit' | 'error'; error?: string }> => {
     const sessionVersion = ++sessionVersionRef.current;
     setLoading(true);
     setError('');
@@ -1665,7 +1680,7 @@ function App() {
         }
         return data;
       })
-      .then((data) => {
+      .then(async (data) => {
         if (sessionVersion !== sessionVersionRef.current) {
           return { joined: false };
         }
@@ -1685,6 +1700,35 @@ function App() {
           localStorage.removeItem('vwr-login-mode');
           localStorage.removeItem('vwr-avatar-position');
           return { joined: false, reason: 'error' as const, error: errorMessage };
+        }
+
+        if (avoidOverlap) {
+          try {
+            const response = await fetch(apiUrl(`/api/profiles?ts=${Date.now()}`), { cache: 'no-store' });
+            const readers: unknown = response.ok ? await response.json() : null;
+            if (sessionVersion !== sessionVersionRef.current) return { joined: false };
+            if (Array.isArray(readers)) {
+              const sceneWidth = sceneRef.current?.clientWidth ?? Math.min(1200, Math.max(0, window.innerWidth - 48));
+              const sceneHeight = sceneRef.current?.clientHeight ?? Math.max(520, sceneWidth * 10 / 16);
+              const preferred = toRenderedPosition(normalizeIncomingPosition(data.positionX), normalizeIncomingPosition(data.positionY), sceneWidth, sceneHeight);
+              const occupied = readers.filter((reader) => reader?.username && reader.username !== name).map((reader) =>
+                ({ position: toRenderedPosition(normalizeIncomingPosition(reader.positionX), normalizeIncomingPosition(reader.positionY), sceneWidth, sceneHeight), labelLength: formatReaderBadgeLabel(reader.username, reader.status).length }));
+              const next = chooseJoinPosition(preferred, occupied, sceneWidth, sceneHeight, AVATAR_SIZE, formatReaderBadgeLabel(name, data.status).length);
+              if (next.x !== preferred.x || next.y !== preferred.y) {
+                const position = toStoredPosition(next, sceneWidth, sceneHeight);
+                const update = await fetch(apiUrl(`/api/profile/${encodeURIComponent(name)}?ts=${Date.now()}`), {
+                  method: 'PUT',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ positionX: position.x, positionY: position.y }),
+                });
+                if (update.ok) {
+                  data.positionX = position.x;
+                  data.positionY = position.y;
+                }
+              }
+            }
+          } catch {}
+          if (sessionVersion !== sessionVersionRef.current) return { joined: false };
         }
 
         setError('');
@@ -2453,7 +2497,7 @@ function App() {
     setError('');
 
     try {
-      const loginResult = await loadProfile(trimmed);
+      const loginResult = await loadProfile(trimmed, true);
       if (loginResult.joined) {
         void registerDailyVisit(trimmed);
       }
@@ -3331,6 +3375,10 @@ function App() {
     const isPending = pendingLikeKey === likeSessionKey;
     const likeDisabled = !profile || profile.isObserver || isPending || betweenBooksActive;
 
+    if (betweenBooksActive && !hasAboutMe) {
+      return null;
+    }
+
     return (
       <div
         className={`avatar-tooltip ${tooltipPlacementClass(tooltipPlacement)}`}
@@ -3827,7 +3875,7 @@ function App() {
         <div className={`scene-shell ${isSceneExpanded ? 'scene-shell-immersive' : ''}`}>
           <section className={`scene-panel ${isSceneExpanded ? 'scene-panel-immersive' : ''}`} ref={sceneRef} onClick={handleSceneClick}>
             <img
-              className={`scene-image ${selectedSceneOption.value === 'sunrise' || selectedSceneOption.value === 'night' ? 'scene-image-left-focus' : ''}`}
+              className={`scene-image ${selectedSceneOption.value === 'sunrise' || selectedSceneOption.value === 'night' ? 'scene-image-left-focus' : selectedSceneOption.value === 'holiday' ? 'scene-image-holiday-focus' : ''}`}
               src={scenePanelBackgroundImage}
               alt=""
             />
