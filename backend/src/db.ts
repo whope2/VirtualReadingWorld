@@ -65,7 +65,7 @@ function normalizeRecentStatuses(value: unknown): string[] {
     if (typeof entry !== 'string') {
       continue;
     }
-    const status = entry.trim().slice(0, 48);
+    const status = entry.trim().slice(0, 96);
     if (status && !statuses.includes(status)) {
       statuses.push(status);
     }

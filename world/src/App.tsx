@@ -2642,8 +2642,8 @@ function App() {
       return BETWEEN_BOOKS_TITLE;
     }
     const book = profileForm.books[slot.index];
-    const label = book?.title?.trim() || slot.label;
-    return `${slot.label}: ${label}`;
+    const title = book?.title?.trim();
+    return title ? `${slot.label}: ${title}` : slot.label;
   });
 
   const selectedScene = profileForm.backgroundScene || scenePreview;
@@ -4138,10 +4138,11 @@ function App() {
                         }
                       }}
                     >
-                      <input
+                      <textarea
                         id="statusText"
                         className="status-text-input"
                         value={statusText}
+                        rows={2}
                         onFocus={() => setIsRecentStatusListOpen(true)}
                         onKeyDown={(event) => {
                           if (event.key === 'Escape') {
@@ -4149,17 +4150,18 @@ function App() {
                           }
                         }}
                         onChange={(event) => {
-                          const nextStatus = event.target.value;
+                          const nextStatus = event.target.value.replace(/[\r\n]+/g, ' ').slice(0, 96);
                           statusTextRef.current = nextStatus;
                           setStatusText(nextStatus);
                         }}
                         placeholder="in a coffee break"
-                        maxLength={48}
+                        maxLength={96}
                         autoComplete="off"
                         aria-haspopup={profile.recentStatuses?.length ? 'listbox' : undefined}
                         aria-expanded={profile.recentStatuses?.length ? isRecentStatusListOpen : undefined}
                         aria-controls={profile.recentStatuses?.length ? 'recent-status-options' : undefined}
                       />
+                      <span className="bulletin-char-count profile-field-char-count">{statusText.length}/96</span>
                       {isRecentStatusListOpen && profile.recentStatuses && profile.recentStatuses.length > 0 && (
                         <div id="recent-status-options" className="recent-status-menu" role="listbox" aria-label="Recent statuses">
                           {profile.recentStatuses.map((recentStatus, index) => (
@@ -4198,9 +4200,8 @@ function App() {
                   </div>
                 </div>
                 <div className="profile-section-card profile-about-me-section-card">
-                  <h3>About me</h3>
                   <div className="profile-field">
-                    <label htmlFor="aboutMeBio">Short bio</label>
+                    <label htmlFor="aboutMeBio">About me - short bio</label>
                     <textarea
                       id="aboutMeBio"
                       value={profileForm.aboutMeBio}
@@ -4212,6 +4213,7 @@ function App() {
                         setProfileForm((current) => ({ ...current, aboutMeBio: value }));
                       }}
                     />
+                    <span className="bulletin-char-count profile-field-char-count">{profileForm.aboutMeBio.length}/280</span>
                   </div>
                   <div className="profile-field">
                     <label htmlFor="aboutMeLink">Link</label>
@@ -4585,7 +4587,7 @@ function App() {
               <div className="bulletin-board-header">
                 <div className="bulletin-board-header-main">
                   <h3>Live Book Chat</h3>
-                  <p>Talk about books in real time. Cleared every day.</p>
+                  <p>Talk about books in real time. Cleared every two days.</p>
                 </div>
                 <button
                   type="button"

@@ -2,6 +2,12 @@
 
 This project uses Semantic Versioning. Update `VERSION` and add an entry here before each cloud release.
 
+## 0.1.24 - 2026-12-18
+
+- Expanded Reading status to 96 characters with a full-width, two-row field, live character count, and longer recent-status history.
+- Added a Short bio character count, matched its font size to Reading status, and combined its About me label onto one line.
+- Simplified empty book-slot labels and clarified Live Book Chat's two-day retention.
+
 ## 0.1.23 - 2026-12-13
 
 - Added Holiday and Café reading scenes with a compact two-row selector and adjusted the Holiday image on phones.

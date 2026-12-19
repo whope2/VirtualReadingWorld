@@ -2316,8 +2316,7 @@ header .app-tagline {
   border-radius: 12px;
   background: #f7f9fc;
   color: #1d293f;
-  font-size: 1rem;
-  line-height: 1.35;
+  font-size: 0.8333rem;
   box-sizing: border-box;
   resize: vertical;
 }
@@ -2373,6 +2372,18 @@ header .app-tagline {
 
 .recent-status-control {
   position: relative;
+  width: 100%;
+}
+
+.status-text-input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.profile-field-char-count {
+  display: block;
+  margin-top: 2px;
+  text-align: right;
 }
 
 .recent-status-menu {
