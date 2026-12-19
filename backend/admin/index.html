@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Virtual Reading World Admin</title>
+  <style>
+    :root { color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #172432; background: #eef2f5; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 18px 24px; background: #17324a; color: #fff; }
+    header h1 { margin: 0 auto 0 0; font-size: 1.25rem; }
+    button, input { font: inherit; }
+    button { border: 1px solid #b8c5d0; border-radius: 6px; background: #fff; padding: 7px 10px; cursor: pointer; color: #17324a; }
+    button:hover { background: #edf4fa; }
+    button.danger { color: #9c2525; border-color: #dbb8b8; }
+    .row-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+    main { max-width: 1440px; margin: auto; padding: 20px; }
+    .toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; color: #536574; font-size: .9rem; }
+    #error { color: #a32222; white-space: pre-wrap; }
+    .notice { padding: 12px 14px; border-left: 4px solid #d59a24; background: #fff8e6; margin-bottom: 18px; line-height: 1.45; }
+    .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 20px; }
+    .metric, section { background: #fff; border: 1px solid #dce3e9; border-radius: 8px; }
+    .metric { padding: 13px; }
+    .metric span { display: block; color: #667786; font-size: .82rem; }
+    .metric strong { display: block; margin-top: 5px; font-size: 1.25rem; }
+    section { margin: 16px 0; overflow: hidden; }
+    section h2 { margin: 0; padding: 13px 15px; border-bottom: 1px solid #e1e7ec; font-size: 1rem; }
+    .section-tools { padding: 10px 14px; border-bottom: 1px solid #e1e7ec; }
+    .section-tools input { width: min(360px, 100%); padding: 7px 9px; border: 1px solid #c8d2dc; border-radius: 5px; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: .88rem; }
+    th, td { padding: 9px 11px; border-bottom: 1px solid #edf0f3; text-align: left; vertical-align: top; }
+    th { color: #607181; background: #f8fafb; font-weight: 650; white-space: nowrap; }
+    td { max-width: 420px; overflow-wrap: anywhere; }
+    details summary { cursor: pointer; color: #245c86; }
+    .book-list { padding: 8px 0 0 16px; }
+    .book-list div { margin: 4px 0; }
+    .muted { color: #71808d; }
+    .post-list { display: grid; gap: 0; }
+    .post { display: grid; grid-template-columns: minmax(150px, 220px) 1fr auto; gap: 12px; align-items: start; padding: 12px 14px; border-bottom: 1px solid #edf0f3; }
+    .post-meta { color: #536574; font-size: .85rem; }
+    .post-content { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .post-context { color: #607181; font-size: .82rem; margin-top: 4px; }
+    .empty { padding: 14px; color: #71808d; }
+    code { background: #f0f3f6; padding: 2px 4px; border-radius: 3px; }
+    @media (max-width: 700px) { main { padding: 12px; } header { padding: 14px; } .post { grid-template-columns: 1fr auto; } .post-content { grid-column: 1 / -1; grid-row: 2; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Virtual Reading World · Admin diagnostics</h1>
+    <button id="refresh" type="button">Refresh data</button>
+  </header>
+  <main>
+    <div class="toolbar"><span id="updated">Loading…</span><span id="error" role="alert"></span></div>
+    <div class="notice">
+      <strong>Private admin view.</strong> Open it through an SSH tunnel; it is not routed by the public website. Historical page views, browser/device data, and completed session durations were not collected. The database only has current reader state, login-day streaks, and today's aggregate visit/reading totals. Chat and Bulletin content is retained for two days. Permanent deletion removes reader-linked records, but anonymous aggregate visit counts cannot be attributed or reversed.
+      <br>From your computer run <code>gcloud compute ssh whope2@instance-2 --project=first-project-297916 --zone=us-east4-a -- -L 4400:127.0.0.1:4000</code>, keep it open, then visit <code>http://127.0.0.1:4400/admin</code>.
+    </div>
+    <div id="metrics" class="metrics"></div>
+    <section>
+      <h2>Reader profiles and books</h2>
+      <div class="section-tools"><input id="reader-filter" type="search" placeholder="Filter by reader, status, or book" aria-label="Filter readers"></div>
+      <div class="table-wrap"><table><thead><tr><th>Reader</th><th>Status</th><th>Activity</th><th>Last login day</th><th>Streak</th><th>Books and profile details</th><th>Action</th></tr></thead><tbody id="readers"></tbody></table></div>
+    </section>
+    <section><h2>Live Book Chat · retained messages</h2><div id="chat" class="post-list"></div></section>
+    <section><h2>Daily Bulletin · retained posts</h2><div id="forum" class="post-list"></div></section>
+    <section><h2>Today's top readers</h2><div class="table-wrap"><table><thead><tr><th>Reader</th><th>Reading time today</th></tr></thead><tbody id="top-readers"></tbody></table></div></section>
+  </main>
+<script>
+(() => {
+  const byId = (id) => document.getElementById(id);
+  let snapshot = null;
+  const element = (tag, text, className) => {
+    const node = document.createElement(tag);
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    if (className) node.className = className;
+    return node;
+  };
+  const formatDate = (value) => value ? new Date(Number(value)).toLocaleString() : '—';
+  const formatDuration = (start) => {
+    if (!start) return '—';
+    const seconds = Math.max(0, Math.floor((Date.now() - Number(start)) / 1000));
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    return hours ? `${hours}h ${minutes}m (active)` : `${minutes}m (active)`;
+  };
+  const appendCell = (row, value) => row.append(element('td', value));
+  function renderReaders() {
+    const body = byId('readers');
+    body.replaceChildren();
+    const filter = byId('reader-filter').value.trim().toLowerCase();
+    const readers = snapshot.readers.filter((reader) => {
+      const searchable = [reader.username, reader.status, ...reader.books.map((book) => `${book.title} ${book.author}`)].join(' ').toLowerCase();
+      return searchable.includes(filter);
+    });
+    if (!readers.length) {
+      const row = element('tr');
+      const cell = element('td', 'No matching readers.');
+      cell.colSpan = 7;
+      row.append(cell);
+      body.append(row);
+      return;
+    }
+    for (const reader of readers) {
+      const row = element('tr');
+      appendCell(row, reader.username);
+      appendCell(row, reader.status || '—');
+      appendCell(row, reader.isActive ? (reader.isGhost ? 'Away' : formatDuration(reader.loginTimeUtc)) : 'Inactive');
+      appendCell(row, reader.lastLoginDayKey || '—');
+      appendCell(row, reader.dayStreak ? `${reader.dayStreak} days` : '—');
+      const detailsCell = element('td');
+      const details = element('details');
+      const summary = element('summary', `${reader.books.filter((book) => book.title).length} titled books · profile details`);
+      const list = element('div', undefined, 'book-list');
+      for (const [index, book] of reader.books.entries()) {
+        if (!book.title && !book.author && !book.feeling) continue;
+        const progressUnit = book.progressMode === 'audio' ? 'min' : 'pages';
+        list.append(element('div', `Book ${index + 1}: ${book.title || '(untitled)'}${book.author ? ` — ${book.author}` : ''} · ${book.format} · ${book.currentProgress}/${book.totalProgress} ${progressUnit} · rating ${book.currentRating}/5 · ${book.likeCount} likes${book.feelingLikeCount ? ` · ${book.feelingLikeCount} feeling likes` : ''}${book.hasImage ? ' · cover image stored' : ''}${book.feeling ? ` · feeling: ${book.feeling}` : ''}`));
+      }
+      if (reader.aboutMeBio) list.append(element('div', `About me: ${reader.aboutMeBio}`));
+      if (reader.aboutMeLink) list.append(element('div', `Link: ${reader.aboutMeLink}`));
+      if (reader.booksRead != null || reader.readingGoal != null) list.append(element('div', `Yearly reading: ${reader.booksRead ?? '—'} / ${reader.readingGoal ?? '—'}`));
+      list.append(element('div', `Current book slot: ${reader.currentBookIndex + 1} · ${reader.currentBook || '—'}${reader.currentAuthor ? ` by ${reader.currentAuthor}` : ''} · progress ${reader.currentPage}/${reader.totalPageCount} ${reader.progressMode === 'audio' ? 'min' : 'pages'}`));
+      list.append(element('div', `Favorite authors: ${reader.favoriteAuthors.length ? reader.favoriteAuthors.join(', ') : '—'}`));
+      list.append(element('div', `Scene: ${reader.backgroundScene || '—'} · position ${reader.positionX.toFixed(3)}, ${reader.positionY.toFixed(3)}${reader.hasAvatarImage ? ' · custom avatar image stored' : ''}`));
+      if (!list.childElementCount) list.append(element('div', 'No additional book or profile details.'));
+      details.append(summary, list);
+      detailsCell.append(details);
+      row.append(detailsCell);
+      const actionCell = element('td');
+      if (reader.isActive && !reader.isGhost) {
+        const button = element('button', 'Remove from scene', 'danger');
+        button.type = 'button';
+        button.addEventListener('click', () => deactivateReader(reader.username));
+        const actions = element('div', undefined, 'row-actions');
+        actions.append(button);
+        const deleteButton = element('button', 'Delete permanently', 'danger');
+        deleteButton.type = 'button';
+        deleteButton.addEventListener('click', () => permanentlyDeleteReader(reader.username));
+        actions.append(deleteButton);
+        actionCell.append(actions);
+      } else {
+        const deleteButton = element('button', 'Delete permanently', 'danger');
+        deleteButton.type = 'button';
+        deleteButton.addEventListener('click', () => permanentlyDeleteReader(reader.username));
+        actionCell.append(deleteButton);
+      }
+      row.append(actionCell);
+      body.append(row);
+    }
+  }
+  function renderPosts(targetId, posts, type) {
+    const container = byId(targetId);
+    container.replaceChildren();
+    if (!posts.length) {
+      container.append(element('p', 'No retained posts.', 'empty'));
+      return;
+    }
+    for (const post of posts) {
+      const row = element('article', undefined, 'post');
+      const meta = element('div', undefined, 'post-meta');
+      meta.append(element('div', `${post.author}${post.toUsername ? ` → ${post.toUsername}` : ''}`));
+      meta.append(element('div', `#${type === 'chat' ? post.messageId : post.postId} · ${formatDate(post.createdAt)}`));
+      if (post.dayKey) meta.append(element('div', post.dayKey));
+      if (post.bookTitle) meta.append(element('div', `Context: ${post.bookTitle}`, 'post-context'));
+      row.append(meta);
+      row.append(element('div', `${post.text || ''}${post.hasImage ? ' [image attached]' : ''}${post.likeCount ? ` · ${post.likeCount} likes` : ''}`, 'post-content'));
+      const remove = element('button', 'Delete', 'danger');
+      remove.type = 'button';
+      remove.addEventListener('click', () => deletePost(type, type === 'chat' ? post.messageId : post.postId));
+      row.append(remove);
+      container.append(row);
+    }
+  }
+  function render() {
+    const stats = snapshot.summary;
+    const metrics = [
+      ['Profiles', stats.profiles], ['Active readers', `${stats.activeReaders} / ${stats.activeReaderLimit}`],
+      ['Visit/login entries today', stats.dailyVisits], ['Unique readers today', stats.dailyUsers],
+      ['Reading time today', `${Math.floor(stats.totalReadingMinutesToday / 60)}h ${stats.totalReadingMinutesToday % 60}m`],
+      ['Retained chat messages', snapshot.chatMessages.length], ['Retained Bulletin posts', snapshot.forumPosts.length],
+    ];
+    byId('metrics').replaceChildren(...metrics.map(([label, value]) => {
+      const card = element('div', undefined, 'metric');
+      card.append(element('span', label), element('strong', value));
+      return card;
+    }));
+    renderReaders();
+    renderPosts('chat', snapshot.chatMessages, 'chat');
+    renderPosts('forum', snapshot.forumPosts, 'forum');
+    const top = byId('top-readers');
+    top.replaceChildren();
+    if (!snapshot.topReaders.length) {
+      const row = element('tr');
+      const cell = element('td', 'No reading minutes recorded today.');
+      cell.colSpan = 2;
+      row.append(cell);
+      top.append(row);
+    }
+    for (const reader of snapshot.topReaders) {
+      const row = element('tr');
+      appendCell(row, reader.username);
+      appendCell(row, `${Math.floor(reader.minutes / 60)}h ${reader.minutes % 60}m`);
+      top.append(row);
+    }
+    byId('updated').textContent = `Updated ${formatDate(snapshot.generatedAt)} · all timestamps shown in your browser's local time.`;
+  }
+  async function load() {
+    byId('error').textContent = '';
+    byId('refresh').disabled = true;
+    try {
+      const response = await fetch('/api/admin/diagnostics', { cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+      snapshot = data;
+      render();
+    } catch (error) {
+      byId('error').textContent = error instanceof Error ? error.message : 'Unable to load diagnostics.';
+    } finally {
+      byId('refresh').disabled = false;
+    }
+  }
+  async function deactivateReader(username) {
+    if (!window.confirm(`Remove ${username} from the scene? Their profile and history will be preserved.`)) return;
+    await mutate(`/api/admin/profiles/${encodeURIComponent(username)}/deactivate`, { method: 'POST' });
+  }
+  async function permanentlyDeleteReader(username) {
+    const confirmation = window.prompt(`Permanently delete ${username} and their profile, books, authored posts, chat records, pings, streak, and reader-linked records? This cannot be undone. Type the exact reader name to confirm:`, '');
+    if (confirmation !== username) return;
+    await mutate(`/api/admin/profiles/${encodeURIComponent(username)}`, { method: 'DELETE' });
+  }
+  async function deletePost(type, id) {
+    const label = type === 'chat' ? 'chat message' : 'Bulletin post';
+    if (!window.confirm(`Permanently delete ${label} #${id}?`)) return;
+    const route = type === 'chat' ? `/api/admin/chat/messages/${id}` : `/api/admin/bulletin/posts/${id}`;
+    await mutate(route, { method: 'DELETE' });
+  }
+  async function mutate(url, options) {
+    byId('error').textContent = '';
+    try {
+      const response = await fetch(url, options);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+      await load();
+    } catch (error) {
+      byId('error').textContent = error instanceof Error ? error.message : 'Admin action failed.';
+    }
+  }
+  byId('refresh').addEventListener('click', load);
+  byId('reader-filter').addEventListener('input', () => snapshot && renderReaders());
+  load();
+})();
+</script>
+</body>
+</html>

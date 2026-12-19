@@ -6,7 +6,7 @@ import path from 'node:path';
 
 dotenv.config();
 
-const { ensureSchema, getProfile, createProfile, updateProfile, listProfiles, listAllProfiles, getActiveProfileCount, getActiveReaderLimit, setActiveReaderLimit, resetActiveReaders, listDailyBulletinPosts, createDailyBulletinPost, setDailyBulletinPostLike, deleteDailyBulletinPost, deleteDailyBulletinPostByAuthor, resetDailyBulletinBoard, getDailyVisitStats, recordDailyVisit, getTopDailyReaders, recordLoginStreak, enterGhostMode, reactivateFromGhost, listChatMessages, listTodayChatReaders, createChatMessage, deleteChatMessageByAuthor, deleteChatMessage, setChatMessageLike, setProfileStatusLike, createChatPing, listChatPings, clearChatPings, maintainChatRetention, dbType } = require('./db') as typeof import('./db');
+const { ensureSchema, getProfile, createProfile, updateProfile, listProfiles, listAllProfiles, getActiveProfileCount, getActiveReaderLimit, setActiveReaderLimit, resetActiveReaders, listDailyBulletinPosts, createDailyBulletinPost, setDailyBulletinPostLike, deleteDailyBulletinPost, deleteDailyBulletinPostByAuthor, resetDailyBulletinBoard, getDailyVisitStats, recordDailyVisit, getTopDailyReaders, recordLoginStreak, listReaderStreaks, deleteReaderCompletely, enterGhostMode, reactivateFromGhost, listChatMessages, listTodayChatReaders, createChatMessage, deleteChatMessageByAuthor, deleteChatMessage, setChatMessageLike, setProfileStatusLike, createChatPing, listChatPings, clearChatPings, maintainChatRetention, dbType } = require('./db') as typeof import('./db');
 
 export const app = express();
 const port = Number(process.env.PORT || 4000);
@@ -111,6 +111,24 @@ function isLocalAdminRequest(req: express.Request): boolean {
     return false;
   }
 
+  const origin = req.get('origin');
+  if (origin) {
+    try {
+      const parsedOrigin = new URL(origin);
+      const requestOrigin = `${req.protocol}://${req.get('host')}`;
+      if (!isLoopbackAddress(parsedOrigin.hostname) || parsedOrigin.origin !== requestOrigin) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  const fetchSite = req.get('sec-fetch-site');
+  if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+    return false;
+  }
+
   const remoteAddress = req.socket?.remoteAddress;
   const ip = req.ip;
   return isLoopbackAddress(remoteAddress) || isLoopbackAddress(ip);
@@ -148,6 +166,151 @@ async function readAnnouncementMessage(): Promise<string> {
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+app.get('/admin', (req, res) => {
+  if (!requireLocalAdmin(req, res)) {
+    return;
+  }
+  res.set('Cache-Control', 'no-store');
+  return res.sendFile(path.join(__dirname, '../admin/index.html'));
+});
+
+app.get('/api/admin/diagnostics', async (req, res) => {
+  if (!requireLocalAdmin(req, res)) {
+    return;
+  }
+
+  try {
+    const [profiles, streaks, dailyStats, topReaders, chatResult, bulletinPosts, activeReaders, activeReaderLimit] = await Promise.all([
+      listAllProfiles(),
+      listReaderStreaks(),
+      getDailyVisitStats(),
+      getTopDailyReaders(10),
+      listChatMessages('', 0),
+      listDailyBulletinPosts(),
+      getActiveProfileCount(),
+      getActiveReaderLimit(),
+    ]);
+    const streakByUsername = new Map(streaks.map((entry) => [entry.username, entry]));
+    const readers = profiles.map((profile) => {
+      const streak = streakByUsername.get(profile.username);
+      return {
+        username: profile.username,
+        status: profile.status,
+        currentBookIndex: profile.currentBookIndex,
+        currentBook: profile.currentBook,
+        currentAuthor: profile.currentAuthor,
+        currentPage: profile.currentPage,
+        totalPageCount: profile.totalPageCount,
+        progressMode: profile.progressMode,
+        books: profile.books.map(({ imageData, ...book }) => ({ ...book, hasImage: Boolean(imageData) })),
+        aboutMeBio: profile.aboutMeBio,
+        aboutMeLink: profile.aboutMeLink,
+        booksRead: profile.booksRead,
+        readingGoal: profile.readingGoal,
+        recentStatuses: profile.recentStatuses,
+        favoriteAuthors: profile.favoriteAuthors,
+        backgroundScene: profile.backgroundScene,
+        positionX: profile.positionX,
+        positionY: profile.positionY,
+        isActive: profile.isActive,
+        isGhost: profile.isGhost,
+        loginTimeUtc: profile.loginTimeUtc,
+        dayStreak: streak?.dayStreak ?? 0,
+        lastLoginDayKey: streak?.lastLoginDayKey ?? '',
+        hasAvatarImage: Boolean(profile.avatarImageData),
+      };
+    });
+    const chatMessages = chatResult.messages.map(({ avatarImageData, imageData, ...message }) => ({
+      ...message,
+      hasAvatarImage: Boolean(avatarImageData),
+      hasImage: Boolean(imageData),
+    }));
+    const forumPosts = bulletinPosts.map(({ avatarImageData, imageData, ...post }) => ({
+      ...post,
+      hasAvatarImage: Boolean(avatarImageData),
+      hasImage: Boolean(imageData),
+    }));
+
+    res.set('Cache-Control', 'no-store');
+    return res.json({
+      generatedAt: Date.now(),
+      summary: {
+        profiles: readers.length,
+        activeReaders,
+        activeReaderLimit,
+        dailyVisits: dailyStats.visitCount,
+        dailyUsers: dailyStats.userCount,
+        totalReadingMinutesToday: dailyStats.totalReadingMinutes,
+      },
+      dailyStats,
+      topReaders,
+      readers,
+      chatMessages,
+      forumPosts,
+      retention: { chatAndForumDays: 2 },
+      historyLimitations: 'Historical per-page views, browser/device details, and completed session durations were not recorded. Login day and streak history are available; active duration is estimated from the current login timestamp. Chat and forum content is retained for two days.',
+    });
+  } catch (error) {
+    console.error('GET /api/admin/diagnostics error', error);
+    return res.status(500).json({ error: 'Unable to load admin diagnostics.' });
+  }
+});
+
+app.post('/api/admin/profiles/:username/deactivate', async (req, res) => {
+  if (!requireLocalAdmin(req, res)) {
+    return;
+  }
+
+  const username = String(req.params.username || '').trim();
+  if (!username) {
+    return res.status(400).json({ error: 'username is required' });
+  }
+
+  try {
+    const currentProfile = await getProfile(username);
+    if (!currentProfile) {
+      return res.status(404).json({ error: 'Reader not found.' });
+    }
+    const updatedProfile = await updateProfile({
+      ...currentProfile,
+      isActive: false,
+      isGhost: false,
+      loginTimeUtc: 0,
+    });
+    return res.json({ success: true, username, isActive: updatedProfile.isActive, isGhost: updatedProfile.isGhost });
+  } catch (error) {
+    console.error('POST /api/admin/profiles/:username/deactivate error', error);
+    return res.status(500).json({ error: 'Unable to deactivate reader.' });
+  }
+});
+
+app.delete('/api/admin/profiles/:username', async (req, res) => {
+  if (!requireLocalAdmin(req, res)) {
+    return;
+  }
+
+  const username = String(req.params.username || '').trim();
+  if (!username) {
+    return res.status(400).json({ error: 'username is required' });
+  }
+
+  try {
+    const deleted = await deleteReaderCompletely(username);
+    if (!deleted) {
+      return res.status(404).json({ error: 'Reader not found.' });
+    }
+    observerActivity.delete(username);
+    return res.json({
+      success: true,
+      username,
+      message: 'Reader profile and directly associated records were permanently deleted. Aggregate visit counts remain anonymous because individual visits were not recorded.',
+    });
+  } catch (error) {
+    console.error('DELETE /api/admin/profiles/:username error', error);
+    return res.status(500).json({ error: 'Unable to permanently delete reader.' });
+  }
+});
 
 async function handleStatusLike(req: express.Request, res: express.Response, delta: 1 | -1) {
   const username = String(req.params.username || '').trim();
@@ -255,7 +418,7 @@ app.put('/api/profile/:username', async (req, res) => {
   try {
     let profile = await getProfile(username);
     if (!profile) {
-      profile = await createProfile(username);
+      return res.status(404).json({ error: 'Reader profile not found. Sign in again to create a new profile.' });
     }
 
     // Any client update from a ghost reader means they are back.
@@ -937,6 +1100,9 @@ app.get('/api/profiles', async (_req, res) => {
 });
 
 app.get('/api/profiles/all', async (_req, res) => {
+  if (!requireLocalAdmin(_req, res)) {
+    return;
+  }
   try {
     const profiles = await listAllProfiles();
     return res.json(profiles);

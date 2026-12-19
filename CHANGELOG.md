@@ -2,6 +2,11 @@
 
 This project uses Semantic Versioning. Update `VERSION` and add an entry here before each cloud release.
 
+## 0.1.25 - 2026-12-19
+
+- Added a localhost-only admin diagnostics dashboard for reader profiles, book details, retained chat and Bulletin content, and available daily statistics.
+- Added reader deactivation and confirmed permanent deletion with associated records; documented SSH-tunnel access and historical analytics limitations.
+
 ## 0.1.24 - 2026-12-18
 
 - Expanded Reading status to 96 characters with a full-width, two-row field, live character count, and longer recent-status history.

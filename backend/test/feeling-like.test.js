@@ -23,6 +23,20 @@ process.env.DB_TYPE = 'sqlite';
     return { status: response.status, data: await response.json() };
   };
   try {
+    const adminPage = await fetch(`http://127.0.0.1:${server.address().port}/admin`);
+    assert.equal(adminPage.status, 200);
+    assert.match(await adminPage.text(), /Admin diagnostics/);
+    const adminData = await request('/admin/diagnostics');
+    assert.equal(adminData.status, 200);
+    assert.ok(Array.isArray(adminData.data.readers));
+    assert.ok(Array.isArray(adminData.data.chatMessages));
+    assert.ok(Array.isArray(adminData.data.forumPosts));
+    assert.equal((await fetch(`http://127.0.0.1:${server.address().port}/api/profiles/all`, {
+      headers: { 'X-Forwarded-For': '203.0.113.8' },
+    })).status, 403);
+    assert.equal((await fetch(`http://127.0.0.1:${server.address().port}/api/admin/diagnostics`, {
+      headers: { Origin: 'https://attacker.example' },
+    })).status, 403);
     const profile = (await request('/profile/feeling-test')).data;
     const holidayScene = await request('/profile/feeling-test', 'PUT', { backgroundScene: 'holiday' });
     assert.equal(holidayScene.data.backgroundScene, 'holiday');
@@ -54,6 +68,11 @@ process.env.DB_TYPE = 'sqlite';
       assert.equal((await request('/bulletin/posts', 'POST', { author: 'feeling-test', text: 'Cache test' })).status, 201);
     });
     assert.ok(changedPosts.some((entry) => entry.text === 'Cache test'));
+    const diagnostics = await request('/admin/diagnostics');
+    const diagnosticReader = diagnostics.data.readers.find((entry) => entry.username === 'feeling-test');
+    assert.ok(diagnosticReader);
+    assert.equal(diagnosticReader.backgroundScene, 'cafe');
+    assert.ok(diagnostics.data.forumPosts.some((entry) => entry.text === 'Cache test'));
     const bulletinRead = await request('/bulletin/read', 'POST', {
       username: 'feeling-test',
       createdAt: 1795916778444,
@@ -100,6 +119,38 @@ process.env.DB_TYPE = 'sqlite';
     assert.equal((await request(endpoint, 'POST', body)).status, 409);
     assert.equal((await request(endpoint, 'POST', { title: 'Test book', feeling: '' })).status, 400);
     assert.equal((await request('/profile/feeling-test/books/4/feeling-like', 'POST', body)).status, 400);
+    const deactivated = await request('/admin/profiles/feeling-test/deactivate', 'POST');
+    assert.equal(deactivated.status, 200);
+    const preservedProfile = await db.getProfile('feeling-test');
+    assert.equal(preservedProfile.isActive, false);
+    assert.equal(preservedProfile.isGhost, false);
+    assert.equal(preservedProfile.books[0].title, 'Test book');
+
+    const otherProfile = await db.createProfile('reader-two');
+    await db.updateProfile({ ...otherProfile, favoriteAuthors: ['feeling-test', 'Other Author'] });
+    await db.recordDailyVisit('reader-two');
+    await db.recordLoginStreak('reader-two');
+    await db.createChatMessage({ author: 'feeling-test', text: 'Outgoing test message', toUsername: 'reader-two' });
+    await db.createChatMessage({ author: 'reader-two', text: 'Incoming test message', toUsername: 'feeling-test' });
+    await db.createChatPing({ from: 'feeling-test', to: 'reader-two' });
+    await db.createChatPing({ from: 'reader-two', to: 'feeling-test' });
+    await db.createDailyBulletinPost({ author: 'feeling-test', text: 'Reader-owned test post' });
+    const visitCountBeforeDeletion = (await db.getDailyVisitStats()).visitCount;
+
+    const permanentDelete = await request('/admin/profiles/feeling-test', 'DELETE');
+    assert.equal(permanentDelete.status, 200);
+    assert.equal((await request('/profile/feeling-test', 'PUT', { status: 'stale tab update' })).status, 404);
+    assert.equal(await db.getProfile('feeling-test'), null);
+    assert.ok(!(await db.listAllProfiles()).some((entry) => entry.username === 'feeling-test'));
+    assert.ok(!(await db.listReaderStreaks()).some((entry) => entry.username === 'feeling-test'));
+    assert.ok(!(await db.listDailyBulletinPosts()).some((entry) => entry.author === 'feeling-test'));
+    const retainedChat = await db.listChatMessages('', 0);
+    assert.ok(!retainedChat.messages.some((entry) => entry.author === 'feeling-test' || entry.toUsername === 'feeling-test'));
+    assert.deepEqual(await db.listChatPings('feeling-test'), []);
+    assert.ok(!(await db.listChatPings('reader-two')).some((entry) => entry.fromUsername === 'feeling-test'));
+    assert.deepEqual((await db.getProfile('reader-two')).favoriteAuthors, ['Other Author']);
+    assert.equal((await db.getDailyVisitStats()).visitCount, visitCountBeforeDeletion);
+    assert.equal((await request('/admin/profiles/feeling-test', 'DELETE')).status, 404);
     console.log('feeling-like API test passed');
   } finally {
     await new Promise((resolve) => server.close(resolve));

@@ -64,6 +64,10 @@ curl http://localhost:4000/api/profile/localtest
 
 That should return a JSON profile response instead of an error.
 
+## Admin diagnostics
+
+The private diagnostics page is available only through an SSH tunnel to the backend. See [docs/admin-diagnostics.md](docs/admin-diagnostics.md) for access instructions, available data, and historical analytics limitations.
+
 ## Manual Cloud Deployment
 
 This is the standard non-schema release procedure. It preserves the live SQLite database and does not change Nginx or the Hugo site. Read `docs/cloud-read-first.md` before deploying.

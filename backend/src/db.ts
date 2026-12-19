@@ -1571,6 +1571,111 @@ export async function listAllProfiles(): Promise<Profile[]> {
   return rows.map(mapProfileRow);
 }
 
+export async function deleteReaderCompletely(username: string): Promise<boolean> {
+  const safeUsername = typeof username === 'string' ? username.trim() : '';
+  if (!safeUsername) return false;
+
+  const now = Date.now();
+  const today = toLocalDayKey(new Date(now));
+  const cutoff = now - INACTIVITY_WINDOW_MS;
+  const normalizedUsername = normalizeDailyVisitorUsername(safeUsername);
+
+  const removeFavoriteReferences = async (queryTarget?: any) => {
+    const rows = databaseType === 'postgres'
+      ? (await queryTarget.query('SELECT username, favorite_authors FROM profiles WHERE username <> $1', [safeUsername])).rows
+      : await allSql<any>('SELECT username, favorite_authors FROM profiles WHERE username <> ?', [safeUsername]);
+    for (const row of rows) {
+      const favorites = parseFavoriteAuthors(row.favorite_authors);
+      const filtered = favorites.filter((author) => normalizeDailyVisitorUsername(author) !== normalizedUsername);
+      if (filtered.length === favorites.length) continue;
+      if (databaseType === 'postgres') {
+        await queryTarget.query('UPDATE profiles SET favorite_authors = $2, updated_at = $3 WHERE username = $1', [row.username, serializeFavoriteAuthors(filtered), now]);
+      } else {
+        await runSql('UPDATE profiles SET favorite_authors = ?, updated_at = ? WHERE username = ?', [serializeFavoriteAuthors(filtered), now, row.username]);
+      }
+    }
+  };
+
+  if (databaseType === 'postgres') {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const profileResult = await client.query(
+        'SELECT is_active, login_time_utc, updated_at FROM profiles WHERE username = $1 FOR UPDATE',
+        [safeUsername]
+      );
+      const profile = profileResult.rows[0];
+      if (!profile) {
+        await client.query('COMMIT');
+        return false;
+      }
+
+      const dailyMinutesResult = await client.query('SELECT day_key, minutes FROM daily_reader_minutes WHERE username = $1', [safeUsername]);
+      const minutesByDay = new Map<string, number>(dailyMinutesResult.rows.map((row: any) => [String(row.day_key), normalizeReadingMinutes(row.minutes)]));
+      if (isActiveFlag(profile.is_active) && Number(profile.updated_at) > cutoff) {
+        minutesByDay.set(today, (minutesByDay.get(today) ?? 0) + calculateSessionReadingMinutes(profile.login_time_utc, now));
+      }
+
+      const visitRows = await client.query('SELECT day_key, visit_count, users_json, total_reading_minutes FROM daily_visit_stats FOR UPDATE');
+      for (const row of visitRows.rows as any[]) {
+        const visitors = parseDailyVisitorUsernames(row.users_json).filter((entry) => entry !== normalizedUsername);
+        const reducedMinutes = Math.max(0, normalizeReadingMinutes(row.total_reading_minutes) - (minutesByDay.get(String(row.day_key)) ?? 0));
+        await client.query('UPDATE daily_visit_stats SET users_json = $2, total_reading_minutes = $3, updated_at = $4 WHERE day_key = $1', [row.day_key, serializeDailyVisitorUsernames(visitors), reducedMinutes, now]);
+      }
+
+      await client.query('DELETE FROM daily_reader_minutes WHERE username = $1', [safeUsername]);
+      await client.query('DELETE FROM reader_streaks WHERE username = $1', [safeUsername]);
+      await client.query('DELETE FROM chat_pings WHERE target_username = $1 OR from_username = $1', [safeUsername]);
+      await client.query('DELETE FROM chat_messages WHERE author = $1 OR to_username = $1', [safeUsername]);
+      await client.query('DELETE FROM bulletin_posts WHERE author = $1', [safeUsername]);
+      await client.query('DELETE FROM profiles WHERE username = $1', [safeUsername]);
+      await removeFavoriteReferences(client);
+      await client.query('COMMIT');
+      return true;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  await execSql('BEGIN IMMEDIATE');
+  try {
+    const profile = await getSql<any>('SELECT is_active, login_time_utc, updated_at FROM profiles WHERE username = ?', [safeUsername]);
+    if (!profile) {
+      await execSql('COMMIT');
+      return false;
+    }
+
+    const dailyMinutesRows = await allSql<any>('SELECT day_key, minutes FROM daily_reader_minutes WHERE username = ?', [safeUsername]);
+    const minutesByDay = new Map<string, number>(dailyMinutesRows.map((row) => [String(row.day_key), normalizeReadingMinutes(row.minutes)]));
+    if (isActiveFlag(profile.is_active) && Number(profile.updated_at) > cutoff) {
+      minutesByDay.set(today, (minutesByDay.get(today) ?? 0) + calculateSessionReadingMinutes(profile.login_time_utc, now));
+    }
+
+    const visitRows = await allSql<any>('SELECT day_key, users_json, total_reading_minutes FROM daily_visit_stats');
+    for (const row of visitRows) {
+      const visitors = parseDailyVisitorUsernames(row.users_json).filter((entry) => entry !== normalizedUsername);
+      const reducedMinutes = Math.max(0, normalizeReadingMinutes(row.total_reading_minutes) - (minutesByDay.get(String(row.day_key)) ?? 0));
+      await runSql('UPDATE daily_visit_stats SET users_json = ?, total_reading_minutes = ?, updated_at = ? WHERE day_key = ?', [serializeDailyVisitorUsernames(visitors), reducedMinutes, now, row.day_key]);
+    }
+
+    await runSql('DELETE FROM daily_reader_minutes WHERE username = ?', [safeUsername]);
+    await runSql('DELETE FROM reader_streaks WHERE username = ?', [safeUsername]);
+    await runSql('DELETE FROM chat_pings WHERE target_username = ? OR from_username = ?', [safeUsername, safeUsername]);
+    await runSql('DELETE FROM chat_messages WHERE author = ? OR to_username = ?', [safeUsername, safeUsername]);
+    await runSql('DELETE FROM bulletin_posts WHERE author = ?', [safeUsername]);
+    await runSql('DELETE FROM profiles WHERE username = ?', [safeUsername]);
+    await removeFavoriteReferences();
+    await execSql('COMMIT');
+    return true;
+  } catch (error) {
+    await execSql('ROLLBACK');
+    throw error;
+  }
+}
+
 export async function createProfile(username: string): Promise<Profile> {
   const books = [createDefaultBook(0), createDefaultBook(1), createDefaultBook(2), createDefaultBook(3)];
   const currentBookIndex = 0;
@@ -2582,6 +2687,24 @@ export async function recordLoginStreak(username: string): Promise<number> {
   );
 
   return nextStreak;
+}
+
+export async function listReaderStreaks(): Promise<Array<{ username: string; dayStreak: number; lastLoginDayKey: string }>> {
+  if (databaseType === 'postgres') {
+    const result = await pool.query('SELECT username, day_streak, last_login_day_key FROM reader_streaks ORDER BY last_login_day_key DESC, username ASC');
+    return result.rows.map((row: any) => ({
+      username: String(row.username ?? ''),
+      dayStreak: normalizeReadingMinutes(row.day_streak),
+      lastLoginDayKey: String(row.last_login_day_key ?? ''),
+    }));
+  }
+
+  const rows = await allSql<any>('SELECT username, day_streak, last_login_day_key FROM reader_streaks ORDER BY last_login_day_key DESC, username ASC');
+  return rows.map((row) => ({
+    username: String(row.username ?? ''),
+    dayStreak: normalizeReadingMinutes(row.day_streak),
+    lastLoginDayKey: String(row.last_login_day_key ?? ''),
+  }));
 }
 
 export async function recordDailyVisit(username: string): Promise<DailyVisitStats> {
