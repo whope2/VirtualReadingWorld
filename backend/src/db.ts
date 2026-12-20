@@ -1154,6 +1154,15 @@ export async function ensureSchema() {
     `);
 
     await pool.query(`
+      CREATE TABLE IF NOT EXISTS reader_last_device (
+        username TEXT PRIMARY KEY,
+        device_type TEXT NOT NULL,
+        browser_name TEXT NOT NULL,
+        accessed_at BIGINT NOT NULL
+      );
+    `);
+
+    await pool.query(`
       CREATE TABLE IF NOT EXISTS chat_messages (
         day_key TEXT NOT NULL,
         message_id INTEGER NOT NULL,
@@ -1330,6 +1339,15 @@ export async function ensureSchema() {
       day_streak INTEGER NOT NULL DEFAULT 0,
       last_login_day_key TEXT NOT NULL DEFAULT '',
       updated_at INTEGER NOT NULL DEFAULT 0
+    );
+  `);
+
+  await execSql(`
+    CREATE TABLE IF NOT EXISTS reader_last_device (
+      username TEXT PRIMARY KEY,
+      device_type TEXT NOT NULL,
+      browser_name TEXT NOT NULL,
+      accessed_at INTEGER NOT NULL
     );
   `);
 
@@ -1625,6 +1643,7 @@ export async function deleteReaderCompletely(username: string): Promise<boolean>
 
       await client.query('DELETE FROM daily_reader_minutes WHERE username = $1', [safeUsername]);
       await client.query('DELETE FROM reader_streaks WHERE username = $1', [safeUsername]);
+      await client.query('DELETE FROM reader_last_device WHERE username = $1', [safeUsername]);
       await client.query('DELETE FROM chat_pings WHERE target_username = $1 OR from_username = $1', [safeUsername]);
       await client.query('DELETE FROM chat_messages WHERE author = $1 OR to_username = $1', [safeUsername]);
       await client.query('DELETE FROM bulletin_posts WHERE author = $1', [safeUsername]);
@@ -1663,6 +1682,7 @@ export async function deleteReaderCompletely(username: string): Promise<boolean>
 
     await runSql('DELETE FROM daily_reader_minutes WHERE username = ?', [safeUsername]);
     await runSql('DELETE FROM reader_streaks WHERE username = ?', [safeUsername]);
+    await runSql('DELETE FROM reader_last_device WHERE username = ?', [safeUsername]);
     await runSql('DELETE FROM chat_pings WHERE target_username = ? OR from_username = ?', [safeUsername, safeUsername]);
     await runSql('DELETE FROM chat_messages WHERE author = ? OR to_username = ?', [safeUsername, safeUsername]);
     await runSql('DELETE FROM bulletin_posts WHERE author = ?', [safeUsername]);
@@ -2704,6 +2724,37 @@ export async function listReaderStreaks(): Promise<Array<{ username: string; day
     username: String(row.username ?? ''),
     dayStreak: normalizeReadingMinutes(row.day_streak),
     lastLoginDayKey: String(row.last_login_day_key ?? ''),
+  }));
+}
+
+export async function recordReaderDevice(username: string, deviceType: string, browserName: string): Promise<void> {
+  const timestamp = Date.now();
+  if (databaseType === 'postgres') {
+    await pool.query(
+      `INSERT INTO reader_last_device(username, device_type, browser_name, accessed_at)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (username) DO UPDATE SET device_type = $2, browser_name = $3, accessed_at = $4`,
+      [username, deviceType, browserName, timestamp]
+    );
+    return;
+  }
+  await runSql(
+    `INSERT INTO reader_last_device(username, device_type, browser_name, accessed_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(username) DO UPDATE SET device_type = excluded.device_type,
+       browser_name = excluded.browser_name, accessed_at = excluded.accessed_at`,
+    [username, deviceType, browserName, timestamp]
+  );
+}
+
+export async function listReaderDevices(): Promise<Array<{ username: string; deviceType: string; browserName: string; accessedAt: number }>> {
+  const sql = 'SELECT username, device_type, browser_name, accessed_at FROM reader_last_device';
+  const rows = databaseType === 'postgres' ? (await pool.query(sql)).rows : await allSql<any>(sql);
+  return rows.map((row: any) => ({
+    username: String(row.username),
+    deviceType: String(row.device_type),
+    browserName: String(row.browser_name),
+    accessedAt: Number(row.accessed_at),
   }));
 }
 

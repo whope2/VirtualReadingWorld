@@ -2,6 +2,11 @@
 
 This project uses Semantic Versioning. Update `VERSION` and add an entry here before each cloud release.
 
+## 0.1.26 - 2026-12-20
+
+- Record the most recent coarse device type and browser for each reader and show them in private admin diagnostics.
+- Preserve existing reader data with an additive SQLite or PostgreSQL table; remove device details when a reader is permanently deleted.
+
 ## 0.1.25 - 2026-12-19
 
 - Added a localhost-only admin diagnostics dashboard for reader profiles, book details, retained chat and Bulletin content, and available daily statistics.

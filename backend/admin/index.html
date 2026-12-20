@@ -55,14 +55,14 @@
   <main>
     <div class="toolbar"><span id="updated">Loading…</span><span id="error" role="alert"></span></div>
     <div class="notice">
-      <strong>Private admin view.</strong> Open it through an SSH tunnel; it is not routed by the public website. Historical page views, browser/device data, and completed session durations were not collected. The database only has current reader state, login-day streaks, and today's aggregate visit/reading totals. Chat and Bulletin content is retained for two days. Permanent deletion removes reader-linked records, but anonymous aggregate visit counts cannot be attributed or reversed.
+      <strong>Private admin view.</strong> Open it through an SSH tunnel; it is not routed by the public website. The most recent device type and browser are estimates from the last profile access; older device history, page views, and completed session durations were not collected. Chat and Bulletin content is retained for two days. Permanent deletion removes reader-linked records, but anonymous aggregate visit counts cannot be attributed or reversed.
       <br>From your computer run <code>gcloud compute ssh whope2@instance-2 --project=first-project-297916 --zone=us-east4-a -- -L 4400:127.0.0.1:4000</code>, keep it open, then visit <code>http://127.0.0.1:4400/admin</code>.
     </div>
     <div id="metrics" class="metrics"></div>
     <section>
       <h2>Reader profiles and books</h2>
       <div class="section-tools"><input id="reader-filter" type="search" placeholder="Filter by reader, status, or book" aria-label="Filter readers"></div>
-      <div class="table-wrap"><table><thead><tr><th>Reader</th><th>Status</th><th>Activity</th><th>Last login day</th><th>Streak</th><th>Books and profile details</th><th>Action</th></tr></thead><tbody id="readers"></tbody></table></div>
+      <div class="table-wrap"><table><thead><tr><th>Reader</th><th>Status</th><th>Activity</th><th>Last login day</th><th>Streak</th><th>Last device / browser</th><th>Books and profile details</th><th>Action</th></tr></thead><tbody id="readers"></tbody></table></div>
     </section>
     <section><h2>Live Book Chat · retained messages</h2><div id="chat" class="post-list"></div></section>
     <section><h2>Daily Bulletin · retained posts</h2><div id="forum" class="post-list"></div></section>
@@ -98,7 +98,7 @@
     if (!readers.length) {
       const row = element('tr');
       const cell = element('td', 'No matching readers.');
-      cell.colSpan = 7;
+      cell.colSpan = 8;
       row.append(cell);
       body.append(row);
       return;
@@ -110,6 +110,10 @@
       appendCell(row, reader.isActive ? (reader.isGhost ? 'Away' : formatDuration(reader.loginTimeUtc)) : 'Inactive');
       appendCell(row, reader.lastLoginDayKey || '—');
       appendCell(row, reader.dayStreak ? `${reader.dayStreak} days` : '—');
+      const deviceCell = element('td');
+      deviceCell.append(element('div', `${reader.lastDeviceType} · ${reader.lastBrowserName}`));
+      if (reader.lastDeviceAccessAt) deviceCell.append(element('div', formatDate(reader.lastDeviceAccessAt), 'muted'));
+      row.append(deviceCell);
       const detailsCell = element('td');
       const details = element('details');
       const summary = element('summary', `${reader.books.filter((book) => book.title).length} titled books · profile details`);

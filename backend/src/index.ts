@@ -1,12 +1,13 @@
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
+import Bowser from 'bowser';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
 dotenv.config();
 
-const { ensureSchema, getProfile, createProfile, updateProfile, listProfiles, listAllProfiles, getActiveProfileCount, getActiveReaderLimit, setActiveReaderLimit, resetActiveReaders, listDailyBulletinPosts, createDailyBulletinPost, setDailyBulletinPostLike, deleteDailyBulletinPost, deleteDailyBulletinPostByAuthor, resetDailyBulletinBoard, getDailyVisitStats, recordDailyVisit, getTopDailyReaders, recordLoginStreak, listReaderStreaks, deleteReaderCompletely, enterGhostMode, reactivateFromGhost, listChatMessages, listTodayChatReaders, createChatMessage, deleteChatMessageByAuthor, deleteChatMessage, setChatMessageLike, setProfileStatusLike, createChatPing, listChatPings, clearChatPings, maintainChatRetention, dbType } = require('./db') as typeof import('./db');
+const { ensureSchema, getProfile, createProfile, updateProfile, listProfiles, listAllProfiles, getActiveProfileCount, getActiveReaderLimit, setActiveReaderLimit, resetActiveReaders, listDailyBulletinPosts, createDailyBulletinPost, setDailyBulletinPostLike, deleteDailyBulletinPost, deleteDailyBulletinPostByAuthor, resetDailyBulletinBoard, getDailyVisitStats, recordDailyVisit, getTopDailyReaders, recordLoginStreak, listReaderStreaks, recordReaderDevice, listReaderDevices, deleteReaderCompletely, enterGhostMode, reactivateFromGhost, listChatMessages, listTodayChatReaders, createChatMessage, deleteChatMessageByAuthor, deleteChatMessage, setChatMessageLike, setProfileStatusLike, createChatPing, listChatPings, clearChatPings, maintainChatRetention, dbType } = require('./db') as typeof import('./db');
 
 export const app = express();
 const port = Number(process.env.PORT || 4000);
@@ -181,9 +182,10 @@ app.get('/api/admin/diagnostics', async (req, res) => {
   }
 
   try {
-    const [profiles, streaks, dailyStats, topReaders, chatResult, bulletinPosts, activeReaders, activeReaderLimit] = await Promise.all([
+    const [profiles, streaks, devices, dailyStats, topReaders, chatResult, bulletinPosts, activeReaders, activeReaderLimit] = await Promise.all([
       listAllProfiles(),
       listReaderStreaks(),
+      listReaderDevices(),
       getDailyVisitStats(),
       getTopDailyReaders(10),
       listChatMessages('', 0),
@@ -192,8 +194,10 @@ app.get('/api/admin/diagnostics', async (req, res) => {
       getActiveReaderLimit(),
     ]);
     const streakByUsername = new Map(streaks.map((entry) => [entry.username, entry]));
+    const deviceByUsername = new Map(devices.map((entry) => [entry.username, entry]));
     const readers = profiles.map((profile) => {
       const streak = streakByUsername.get(profile.username);
+      const device = deviceByUsername.get(profile.username);
       return {
         username: profile.username,
         status: profile.status,
@@ -218,6 +222,9 @@ app.get('/api/admin/diagnostics', async (req, res) => {
         loginTimeUtc: profile.loginTimeUtc,
         dayStreak: streak?.dayStreak ?? 0,
         lastLoginDayKey: streak?.lastLoginDayKey ?? '',
+        lastDeviceType: device?.deviceType ?? 'Unknown',
+        lastBrowserName: device?.browserName ?? 'Unknown',
+        lastDeviceAccessAt: device?.accessedAt ?? null,
         hasAvatarImage: Boolean(profile.avatarImageData),
       };
     });
@@ -249,7 +256,7 @@ app.get('/api/admin/diagnostics', async (req, res) => {
       chatMessages,
       forumPosts,
       retention: { chatAndForumDays: 2 },
-      historyLimitations: 'Historical per-page views, browser/device details, and completed session durations were not recorded. Login day and streak history are available; active duration is estimated from the current login timestamp. Chat and forum content is retained for two days.',
+      historyLimitations: 'Historical per-page views, past devices, and completed session durations were not recorded. The last device and browser are estimates recorded on profile access. Login day and streak history are available; active duration is estimated from the current login timestamp. Chat and forum content is retained for two days.',
     });
   } catch (error) {
     console.error('GET /api/admin/diagnostics error', error);
@@ -392,6 +399,19 @@ app.get('/api/profile/:username', async (req, res) => {
       dayStreak = await recordLoginStreak(profile.username);
     } catch (error) {
       console.warn('Unable to record login streak', error);
+    }
+
+    try {
+      const userAgent = (req.get('user-agent') || '').slice(0, 1024);
+      const parsed = userAgent ? Bowser.parse(userAgent) : null;
+      const deviceType = parsed?.platform.type;
+      await recordReaderDevice(
+        profile.username,
+        deviceType === 'mobile' ? 'Mobile' : deviceType === 'tablet' ? 'Tablet' : deviceType === 'desktop' ? 'Desktop' : 'Unknown',
+        parsed?.browser.name?.slice(0, 80) || 'Unknown',
+      );
+    } catch (error) {
+      console.warn('Unable to record reader device', error);
     }
 
     return res.json({ ...profile, dayStreak });
