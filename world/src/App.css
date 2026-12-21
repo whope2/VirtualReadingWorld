@@ -2096,9 +2096,37 @@ header .app-tagline {
 
 .progress-input-row {
   display: grid;
-  grid-template-columns: 1fr auto 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 8px;
+}
+
+.finish-book-button {
+  width: auto;
+  min-width: 0;
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid #78a99c;
+  border-radius: 6px;
+  background: #e7f5ef;
+  color: #155945;
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.finish-book-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.celebration-fireworks {
+  position: fixed;
+  inset: 0;
+  z-index: 10001;
+  pointer-events: none;
+  background: rgba(15, 25, 35, 0.15);
 }
 
 .progress-percent {
@@ -2121,6 +2149,27 @@ header .app-tagline {
 
 .progress-input-row input {
   width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 480px) {
+  .progress-input-row {
+    gap: 3px;
+  }
+
+  .progress-input-row input {
+    padding-inline: 5px;
+  }
+
+  .progress-input-row .progress-percent {
+    min-width: 38px;
+    padding-inline: 4px;
+  }
+
+  .finish-book-button {
+    padding-inline: 5px;
+    font-size: 0.7rem;
+  }
 }
 
 .progress-separator {

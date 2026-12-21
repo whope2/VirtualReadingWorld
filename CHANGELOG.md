@@ -2,6 +2,11 @@
 
 This project uses Semantic Versioning. Update `VERSION` and add an entry here before each cloud release.
 
+## 0.1.27 - 2026-12-21
+
+- Added a "Finished" button to mark reading sessions complete with celebratory fireworks and confetti animations.
+- Integrated dynamic fireworks and confetti modules for enhanced reader engagement on session completion.
+
 ## 0.1.26 - 2026-12-20
 
 - Record the most recent coarse device type and browser for each reader and show them in private admin diagnostics.

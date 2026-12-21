@@ -734,6 +734,9 @@ function App() {
     const avatarIconDraftRef = useRef(avatarIconDraft);
     const avatarImageDataRef = useRef(avatarImageData);
     const pollVersionRef = useRef(0);
+    const celebrationTimersRef = useRef([]);
+    const celebrationVersionRef = useRef(0);
+    const fireworksCleanupRef = useRef(null);
     const suppressProfileStateRef = useRef(false);
     const sessionVersionRef = useRef(0);
     const likeStorageKey = profile?.username ? `vwr-liked-books:${profile.username}` : null;
@@ -811,6 +814,11 @@ function App() {
     useEffect(() => {
         profileRef.current = profile;
     }, [profile]);
+    useEffect(() => () => {
+        celebrationVersionRef.current += 1;
+        celebrationTimersRef.current.forEach((timer) => window.clearTimeout(timer));
+        fireworksCleanupRef.current?.();
+    }, []);
     useEffect(() => {
         bulletinPostTrackingRef.current = null;
         setUnreadBulletinPostKeys(new Set());
@@ -2245,6 +2253,95 @@ function App() {
     };
     const editingBookMode = progressModeForFormat(editingBook?.format ?? 'physical');
     const editingProgressPercent = formatProgressPercent(parseDraftProgress(editingBook.currentProgress, editingBookMode), parseDraftProgress(editingBook.totalProgress, editingBookMode));
+    const editingTotal = parseDraftProgress(editingBook.totalProgress, editingBookMode);
+    const finishBook = () => {
+        const total = editingTotal;
+        if (total === null || total <= 0)
+            return;
+        setProfileForm((current) => ({
+            ...current,
+            books: current.books.map((book, index) => index === safeEditingBookIndex
+                ? { ...book, currentProgress: formatProgressInput(total, editingBookMode) }
+                : book),
+        }));
+        celebrationTimersRef.current.forEach((timer) => window.clearTimeout(timer));
+        celebrationTimersRef.current = [];
+        fireworksCleanupRef.current?.();
+        fireworksCleanupRef.current = null;
+        const version = ++celebrationVersionRef.current;
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+            return;
+        void import('fireworks-js').then(({ Fireworks }) => {
+            if (version !== celebrationVersionRef.current)
+                return;
+            const layer = document.createElement('div');
+            layer.className = 'celebration-fireworks';
+            layer.setAttribute('aria-hidden', 'true');
+            document.body.appendChild(layer);
+            try {
+                const fireworks = new Fireworks(layer, {
+                    intensity: 30,
+                    traceLength: 4,
+                    traceSpeed: 10,
+                    explosion: 6,
+                    particles: 60,
+                    brightness: { min: 55, max: 85 },
+                    sound: { enabled: false },
+                });
+                const cleanup = () => {
+                    fireworks.stop(true);
+                    layer.remove();
+                    if (fireworksCleanupRef.current === cleanup)
+                        fireworksCleanupRef.current = null;
+                };
+                fireworksCleanupRef.current = cleanup;
+                fireworks.start();
+                celebrationTimersRef.current.push(window.setTimeout(cleanup, 5000));
+            }
+            catch {
+                layer.remove();
+            }
+        }).catch(() => undefined);
+        void import('canvas-confetti').then(({ default: confetti }) => {
+            if (version !== celebrationVersionRef.current)
+                return;
+            const colors = ['#f4b740', '#e86a5a', '#64bfa9', '#77a9db', '#fff4cd'];
+            [0, 350, 800, 1250, 1700, 2200, 2750, 3300].forEach((delay, index) => {
+                const timer = window.setTimeout(() => {
+                    void confetti({
+                        particleCount: 70,
+                        spread: 360,
+                        startVelocity: 32,
+                        gravity: 0.8,
+                        ticks: 110,
+                        origin: { x: [0.2, 0.8, 0.5, 0.28, 0.72, 0.4, 0.65, 0.5][index], y: [0.32, 0.25, 0.18, 0.42][index % 4] },
+                        colors,
+                        disableForReducedMotion: true,
+                        zIndex: 10000,
+                    });
+                }, delay);
+                celebrationTimersRef.current.push(timer);
+            });
+            for (let delay = 0; delay <= 3600; delay += 180) {
+                const timer = window.setTimeout(() => {
+                    void confetti({
+                        particleCount: 10,
+                        angle: 270,
+                        spread: 90,
+                        startVelocity: 12,
+                        gravity: 0.65,
+                        drift: 0,
+                        ticks: 150,
+                        origin: { x: Math.random(), y: -0.05 },
+                        colors,
+                        disableForReducedMotion: true,
+                        zIndex: 10000,
+                    });
+                }, delay);
+                celebrationTimersRef.current.push(timer);
+            }
+        }).catch(() => undefined);
+    };
     const currentBookSlotLabels = BOOK_SLOT_OPTIONS.map((slot) => {
         if (slot.index === BETWEEN_BOOKS_INDEX) {
             return BETWEEN_BOOKS_TITLE;
@@ -3340,7 +3437,7 @@ function App() {
                                                                                                 books: nextBooks,
                                                                                             };
                                                                                         });
-                                                                                    }, placeholder: editingBookMode === 'audio' ? '10h30m' : '400' }), _jsx("span", { className: "progress-percent progress-percent-readonly", title: "Completion (read only)", "aria-label": `Completion ${editingProgressPercent ?? 'unknown'}`, children: editingProgressPercent ?? '—' })] }) }), _jsx("p", { className: "progress-hint", children: editingBookMode === 'audio'
+                                                                                    }, placeholder: editingBookMode === 'audio' ? '10h30m' : '400' }), _jsx("span", { className: "progress-percent progress-percent-readonly", title: "Completion (read only)", "aria-label": `Completion ${editingProgressPercent ?? 'unknown'}`, children: editingProgressPercent ?? '—' }), _jsx("button", { type: "button", className: "finish-book-button", onClick: finishBook, disabled: loading || editingTotal === null || editingTotal <= 0, title: editingTotal === null || editingTotal <= 0 ? 'Enter a total greater than zero first' : 'Mark this book as finished', children: "\u2713 Finished" })] }) }), _jsx("p", { className: "progress-hint", children: editingBookMode === 'audio'
                                                                             ? 'Enter minutes or h/m format (e.g. 5h5m / 10h30m).'
                                                                             : 'Enter page counts (e.g. 100 / 400).' })] }), _jsxs("div", { className: "profile-field book-feeling-field", children: [_jsx("label", { htmlFor: "bookFeeling", children: "How are you feeling about this book?" }), _jsx("input", { id: "bookFeeling", type: "text", maxLength: 160, value: editingBook.feeling, placeholder: "A quick thought about the book so far", onChange: (event) => {
                                                                             const nextValue = event.target.value.replace(/[\r\n]+/g, ' ').slice(0, 160);
