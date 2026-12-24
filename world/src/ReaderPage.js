@@ -1,0 +1,77 @@
+import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
+import { useEffect, useState } from 'react';
+import './ReaderPage.css';
+function safeExternalUrl(value) {
+    try {
+        const url = new URL(value);
+        return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null;
+    }
+    catch {
+        return null;
+    }
+}
+function displayFormat(format) {
+    if (format === 'ebook')
+        return 'E-book';
+    if (format === 'audiobook')
+        return 'Audiobook';
+    return 'Print';
+}
+function BookCover({ src, title }) {
+    return src
+        ? _jsx("img", { className: "reader-page-cover", src: src, alt: `Cover of ${title}` })
+        : _jsx("div", { className: "reader-page-cover reader-page-cover-empty", "aria-label": "No cover image", children: "VRW" });
+}
+export default function ReaderPage({ username }) {
+    const [profile, setProfile] = useState(null);
+    const [notFound, setNotFound] = useState(false);
+    const [loadError, setLoadError] = useState(false);
+    useEffect(() => {
+        const controller = new AbortController();
+        fetch(`/api/public-profile/${encodeURIComponent(username)}`, { signal: controller.signal })
+            .then(async (response) => {
+            if (response.status === 404) {
+                setNotFound(true);
+                return null;
+            }
+            if (!response.ok)
+                throw new Error('Unable to load reader profile');
+            return response.json();
+        })
+            .then((data) => {
+            if (data)
+                setProfile(data);
+        })
+            .catch((error) => {
+            if (error instanceof DOMException && error.name === 'AbortError')
+                return;
+            setLoadError(true);
+        });
+        return () => controller.abort();
+    }, [username]);
+    useEffect(() => {
+        const previousTitle = document.title;
+        document.title = `${username} | Virtual Reading World`;
+        return () => { document.title = previousTitle; };
+    }, [username]);
+    if (!profile && !notFound && !loadError) {
+        return _jsx("main", { className: "reader-page-status", "aria-live": "polite", children: "Opening reader shelf..." });
+    }
+    if (notFound || loadError || !profile) {
+        return (_jsxs("main", { className: "reader-page-status", children: [_jsx("p", { className: "reader-page-kicker", children: "Virtual Reading World" }), _jsx("h1", { children: loadError ? 'Shelf unavailable' : 'Your reader page is waiting.' }), _jsx("p", { children: loadError
+                        ? 'This reader page could not be loaded right now. Please try again shortly.'
+                        : `There is no reader page for ${username} yet. Join Virtual Reading World and make a shelf of your own.` }), _jsx("a", { className: "reader-page-join", href: "/", children: loadError ? 'Return to Virtual Reading World' : 'Join Virtual Reading World' })] }));
+    }
+    const currentBooks = profile.books.filter((book) => book.title.trim() || book.author.trim());
+    const recommendations = profile.recommendations.filter((book) => book.title.trim() || book.author.trim());
+    const aboutLink = safeExternalUrl(profile.aboutMeLink);
+    const avatarSrc = profile.avatarImageData.startsWith('data:image/') ? profile.avatarImageData : '';
+    return (_jsxs("main", { className: "reader-page", children: [_jsxs("nav", { className: "reader-page-nav", "aria-label": "Site navigation", children: [_jsx("a", { href: "/", className: "reader-page-wordmark", children: "Virtual Reading World" }), _jsxs("a", { href: "/", className: "reader-page-world-link", children: ["Visit the world ", _jsx("span", { "aria-hidden": "true", children: "\u2197" })] })] }), _jsxs("header", { className: "reader-page-profile", children: [_jsxs("div", { className: "reader-page-profile-inner", children: [_jsxs("div", { className: "reader-page-identity", children: [_jsx("div", { className: "reader-page-avatar", children: avatarSrc ? _jsx("img", { src: avatarSrc, alt: "" }) : _jsx("span", { children: profile.avatarIcon || '📚' }) }), _jsxs("div", { children: [_jsx("p", { className: "reader-page-kicker", children: "Reader's shelf" }), _jsx("h1", { children: profile.username }), _jsxs("p", { className: "reader-page-url", children: ["virtualreadingworld.com/", encodeURIComponent(profile.username.toLowerCase()), "/"] })] })] }), _jsxs("div", { className: "reader-page-about", children: [_jsx("h2", { children: "About" }), profile.aboutMeBio && _jsx("p", { children: profile.aboutMeBio }), aboutLink && _jsxs("a", { href: aboutLink, target: "_blank", rel: "noreferrer", children: ["More from ", profile.username, " ", _jsx("span", { "aria-hidden": "true", children: "\u2197" })] }), !profile.aboutMeBio && !aboutLink && _jsx("p", { className: "reader-page-muted", children: "A reader making room for the next good book." }), profile.favoriteAuthors.length > 0 && (_jsxs("p", { className: "reader-page-favorites", children: [_jsx("strong", { children: "Favorite authors" }), " ", profile.favoriteAuthors.join(' · ')] }))] })] }), profile.booksRead != null && profile.readingGoal != null && (_jsxs("div", { className: "reader-page-yearly", children: [profile.booksRead, " of ", profile.readingGoal, " books this year"] }))] }), _jsxs("section", { className: "reader-page-section", "aria-labelledby": "current-reads-title", children: [_jsxs("div", { className: "reader-page-section-heading", children: [_jsx("p", { className: "reader-page-kicker", children: "On the nightstand" }), _jsx("h2", { id: "current-reads-title", children: "Currently reading" })] }), currentBooks.length ? (_jsx("div", { className: "reader-page-book-grid", children: currentBooks.map((book, index) => {
+                            const progress = book.totalProgress > 0
+                                ? Math.min(100, Math.max(0, (book.currentProgress / book.totalProgress) * 100))
+                                : 0;
+                            const unit = book.progressMode === 'audio' ? 'min' : 'pages';
+                            return (_jsxs("article", { className: "reader-page-book", children: [_jsx(BookCover, { src: book.imageData, title: book.title || 'Untitled' }), _jsxs("div", { className: "reader-page-book-info", children: [_jsx("span", { className: "reader-page-format", children: displayFormat(book.format) }), _jsx("h3", { children: book.title || 'Untitled' }), book.author && _jsx("p", { className: "reader-page-author", children: book.author }), book.totalProgress > 0 && (_jsxs("div", { className: "reader-page-progress", children: [_jsxs("div", { className: "reader-page-progress-label", children: [_jsxs("span", { children: [book.currentProgress, " / ", book.totalProgress, " ", unit] }), _jsxs("span", { children: [Math.round(progress), "%"] })] }), _jsx("div", { className: "reader-page-progress-track", role: "progressbar", "aria-label": `Reading progress for ${book.title}`, "aria-valuenow": Math.round(progress), "aria-valuemin": 0, "aria-valuemax": 100, children: _jsx("span", { style: { width: `${progress}%` } }) })] })), book.currentRating > 0 && _jsxs("p", { className: "reader-page-rating", children: ["Rated ", book.currentRating, " / 5"] })] })] }, `${book.title}-${index}`));
+                        }) })) : _jsx("p", { className: "reader-page-empty", children: "Nothing on the nightstand just now." })] }), _jsxs("section", { className: "reader-page-section reader-page-recommendations", "aria-labelledby": "recommendations-title", children: [_jsxs("div", { className: "reader-page-section-heading", children: [_jsx("p", { className: "reader-page-kicker", children: "Passed along with care" }), _jsxs("h2", { id: "recommendations-title", children: ["Book recommendations ", _jsx("span", { children: recommendations.length })] })] }), recommendations.length ? (_jsx("div", { className: "reader-page-recommendation-grid", children: recommendations.map((book, index) => (_jsxs("article", { className: "reader-page-recommendation", children: [_jsx(BookCover, { src: book.imageData, title: book.title || 'Untitled' }), _jsxs("div", { className: "reader-page-recommendation-info", children: [_jsxs("span", { className: "reader-page-format", children: [displayFormat(book.format), book.length ? ` · ${book.length} pages` : ''] }), _jsx("h3", { children: book.title || 'Untitled' }), book.author && _jsx("p", { className: "reader-page-author", children: book.author }), book.rating > 0 && _jsxs("p", { className: "reader-page-recommendation-rating", "aria-label": `Rating ${book.rating} out of 5`, children: ['★'.repeat(Math.floor(book.rating)), book.rating % 1 ? '½' : '', _jsxs("span", { children: [" ", book.rating, " / 5"] })] })] }), book.bookReview && _jsxs("p", { className: "reader-page-review", children: ["\u201C", book.bookReview, "\u201D"] })] }, `${book.title}-${index}`))) })) : _jsx("p", { className: "reader-page-empty", children: "No recommendations shared yet." })] }), _jsx("footer", { className: "reader-page-footer", children: _jsx("a", { href: "/", children: "A shelf in Virtual Reading World" }) })] }));
+}
+//# sourceMappingURL=ReaderPage.js.map

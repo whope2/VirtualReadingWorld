@@ -1068,6 +1068,31 @@ function mapProfileRow(row: any): Profile {
   };
 }
 
+function publicProfileCompleteness(profile: Profile): number {
+  const bookCount = profile.books.filter((book) => book.title.trim() || book.author.trim()).length;
+  const recommendationCount = profile.recommendations.filter((book) => book.title.trim() || book.author.trim()).length;
+  const profileDetails = Number(Boolean(profile.aboutMeBio.trim()))
+    + Number(Boolean(profile.aboutMeLink.trim()))
+    + profile.favoriteAuthors.length;
+  return bookCount * 2 + recommendationCount * 3 + profileDetails;
+}
+
+function preferredProfile(profiles: Profile[]): Profile | null {
+  return profiles.sort((left, right) => publicProfileCompleteness(right) - publicProfileCompleteness(left)
+    || left.username.toLocaleLowerCase('en-US').localeCompare(right.username.toLocaleLowerCase('en-US'))
+    || left.username.localeCompare(right.username))[0] ?? null;
+}
+
+function dedupeProfilesByUsername(profiles: Profile[]): Profile[] {
+  const preferred = new Map<string, Profile>();
+  for (const profile of profiles) {
+    const key = profile.username.trim().toLocaleLowerCase('en-US');
+    const current = preferred.get(key);
+    preferred.set(key, current ? preferredProfile([current, profile])! : profile);
+  }
+  return Array.from(preferred.values());
+}
+
 export async function ensureSchema() {
   if (databaseType === 'postgres') {
     await pool.query(`
@@ -1542,31 +1567,26 @@ export async function getProfile(username: string): Promise<Profile | null> {
   const cutoff = now - INACTIVITY_WINDOW_MS;
 
   await deactivateStaleProfilesAndAccrue(now, cutoff);
+  return getProfileReadOnly(username);
+}
 
+export async function getProfileReadOnly(username: string): Promise<Profile | null> {
   if (databaseType === 'postgres') {
     const result = await pool.query(
-      'SELECT username, current_book, current_author, current_page, total_page_count, progress_mode, books_data, current_book_index, favorite_authors, status, recent_statuses_json, position_x, position_y, avatar_icon, avatar_image_data, background_scene, is_active, login_time_utc, is_ghost, status_like_count FROM profiles WHERE username = $1',
+      'SELECT username, current_book, current_author, current_page, total_page_count, progress_mode, books_data, current_book_index, favorite_authors, status, recent_statuses_json, position_x, position_y, avatar_icon, avatar_image_data, background_scene, is_active, login_time_utc, is_ghost, status_like_count FROM profiles WHERE LOWER(username) = LOWER($1)',
       [username]
     );
-
-    if (result.rowCount === 0) {
-      return null;
-    }
-
-    return mapProfileRow(result.rows[0]);
+    const profiles: Profile[] = result.rows.map((row: any) => mapProfileRow(row));
+    return preferredProfile(profiles);
   }
 
-  const row = await getSql<any>(`
+  const rows = await allSql<any>(`
     SELECT username, current_book, current_author, current_page, total_page_count, progress_mode, books_data, current_book_index, favorite_authors, status, recent_statuses_json, position_x, position_y, avatar_icon, avatar_image_data, background_scene, is_active, login_time_utc, is_ghost, status_like_count
     FROM profiles
-    WHERE username = ?
+    WHERE LOWER(username) = LOWER(?)
   `, [username]);
-
-  if (!row) {
-    return null;
-  }
-
-  return mapProfileRow(row);
+  const profiles: Profile[] = rows.map((row) => mapProfileRow(row));
+  return preferredProfile(profiles);
 }
 
 export async function setProfileStatusLike(username: string, status: string, delta: 1 | -1): Promise<{ status: string; statusLikeCount: number; applied: boolean } | null> {
@@ -1619,7 +1639,7 @@ export async function listProfiles(): Promise<Profile[]> {
       [cutoff, limit]
     );
 
-    return result.rows.map(mapProfileRow);
+    return dedupeProfilesByUsername(result.rows.map((row: any) => mapProfileRow(row)));
   }
 
   const rows = await allSql<any>(`
@@ -1630,7 +1650,7 @@ export async function listProfiles(): Promise<Profile[]> {
     LIMIT ?
   `, [cutoff, limit]);
 
-  return rows.map(mapProfileRow);
+  return dedupeProfilesByUsername(rows.map((row) => mapProfileRow(row)));
 }
 
 export async function listAllProfiles(): Promise<Profile[]> {
@@ -1758,12 +1778,19 @@ export async function deleteReaderCompletely(username: string): Promise<boolean>
 }
 
 export async function createProfile(username: string): Promise<Profile> {
+  const existing = await getProfileReadOnly(username);
+  if (existing) {
+    return existing;
+  }
+
+  const canonicalUsername = username.trim().toLocaleLowerCase('en-US');
+
   const books = [createDefaultBook(0), createDefaultBook(1), createDefaultBook(2), createDefaultBook(3)];
   const currentBookIndex = 0;
   const selectedBook = books[currentBookIndex];
 
   const defaultProfile: Profile = {
-    username,
+    username: canonicalUsername,
     currentBook: selectedBook.title,
     currentAuthor: selectedBook.author,
     currentPage: selectedBook.currentProgress,
@@ -1795,7 +1822,7 @@ export async function createProfile(username: string): Promise<Profile> {
       'INSERT INTO profiles(username, current_book, current_author, current_page, total_page_count, progress_mode, books_data, current_book_index, favorite_authors, status, position_x, position_y, avatar_icon, avatar_image_data, background_scene, is_active, login_time_utc, updated_at) VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) ON CONFLICT (username) DO NOTHING',
       [defaultProfile.username, defaultProfile.currentBook, defaultProfile.currentAuthor, defaultProfile.currentPage, defaultProfile.totalPageCount, defaultProfile.progressMode, serializeBooksData(defaultProfile.books, defaultProfile.aboutMeBio, defaultProfile.aboutMeLink), defaultProfile.currentBookIndex, serializeFavoriteAuthors(defaultProfile.favoriteAuthors), defaultProfile.status, toStoredPosition(defaultProfile.positionX), toStoredPosition(defaultProfile.positionY), defaultProfile.avatarIcon, defaultProfile.avatarImageData, defaultProfile.backgroundScene, defaultProfile.isActive, defaultProfile.loginTimeUtc, Date.now()]
     );
-    return defaultProfile;
+    return await getProfileReadOnly(canonicalUsername) ?? defaultProfile;
   }
 
   await runSql(`
@@ -1822,7 +1849,7 @@ export async function createProfile(username: string): Promise<Profile> {
     Date.now(),
   ]);
 
-  return defaultProfile;
+  return await getProfileReadOnly(canonicalUsername) ?? defaultProfile;
 }
 
 export async function updateProfile(profile: Profile, enforceActiveLimit = false): Promise<Profile> {

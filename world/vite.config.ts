@@ -6,7 +6,7 @@ export default defineConfig({
   resolve: {
     extensions: ['.tsx', '.ts', '.jsx', '.js', '.json'],
   },
-  base: './',
+  base: '/',
   server: {
     host: true,
     proxy: {

@@ -2,6 +2,12 @@
 
 This project uses Semantic Versioning. Update `VERSION` and add an entry here before each cloud release.
 
+## 0.1.30 - 2026-12-24
+
+- Add public reader pages with profile, current reads, and book recommendations.
+- Match reader identities without regard to username casing and prevent new case-variant duplicate profiles.
+- Keep recommendation covers at a fixed portrait size alongside book details, with reviews below.
+
 ## 0.1.29 - 2026-12-24
 
 - Show saved book recommendations in private admin diagnostics and search recommendation details.

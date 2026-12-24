@@ -111,6 +111,15 @@ curl http://localhost:4000/api/profile/Fox
 }
 ```
 
+### GET /api/public-profile/:username
+
+Returns the public fields used by the reader page at `https://virtualreadingworld.com/:username/`. This lookup is read-only: it does not create, reactivate, or update reader activity. The response includes the reader's About Me details, favorite authors, current books, and recommendations; it omits scene position, reading status, and login/activity details. Returns `404` when the reader does not exist.
+
+#### Example
+```bash
+curl http://localhost:4000/api/public-profile/Fox
+```
+
 ### PUT /api/profile/:username
 
 Updates a profile, including whether the reader is active.

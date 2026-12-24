@@ -1450,7 +1450,7 @@ function App() {
                         const sceneWidth = sceneRef.current?.clientWidth ?? Math.min(1200, Math.max(0, window.innerWidth - 48));
                         const sceneHeight = sceneRef.current?.clientHeight ?? Math.max(520, sceneWidth * 10 / 16);
                         const preferred = toRenderedPosition(normalizeIncomingPosition(data.positionX), normalizeIncomingPosition(data.positionY), sceneWidth, sceneHeight);
-                        const occupied = readers.filter((reader) => reader?.username && reader.username !== name).map((reader) => ({ position: toRenderedPosition(normalizeIncomingPosition(reader.positionX), normalizeIncomingPosition(reader.positionY), sceneWidth, sceneHeight), labelLength: formatReaderBadgeLabel(reader.username, reader.status).length }));
+                        const occupied = readers.filter((reader) => reader?.username && reader.username.toLowerCase() !== String(data.username || name).toLowerCase()).map((reader) => ({ position: toRenderedPosition(normalizeIncomingPosition(reader.positionX), normalizeIncomingPosition(reader.positionY), sceneWidth, sceneHeight), labelLength: formatReaderBadgeLabel(reader.username, reader.status).length }));
                         const next = chooseJoinPosition(preferred, occupied, sceneWidth, sceneHeight, AVATAR_SIZE, formatReaderBadgeLabel(name, data.status).length);
                         if (next.x !== preferred.x || next.y !== preferred.y) {
                             const position = toStoredPosition(next, sceneWidth, sceneHeight);
@@ -1765,13 +1765,13 @@ function App() {
             }
             if (Array.isArray(data)) {
                 // Own count is kept out of `profile` so a like never resets the editing form.
-                const mine = data.find((item) => item.username === activeUsername);
+                const mine = data.find((item) => item.username?.toLowerCase() === activeUsername?.toLowerCase());
                 if (mine) {
                     setMyStatusLikeCount(normalizeLikeCount(mine.statusLikeCount));
                     setMySceneBooks({ username: mine.username, books: normalizeIncomingBooks(mine).books });
                 }
                 const normalized = data
-                    .filter((item) => item.username !== activeUsername)
+                    .filter((item) => item.username?.toLowerCase() !== activeUsername?.toLowerCase())
                     .map((item) => ({
                     ...item,
                     positionX: normalizeIncomingPosition(item.positionX),

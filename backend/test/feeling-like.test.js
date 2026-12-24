@@ -126,6 +126,47 @@ process.env.DB_TYPE = 'sqlite';
       format: 'ebook',
       hasImage: true,
     }]);
+    const profileBeforePublicRead = (await db.listAllProfiles()).find((entry) => entry.username === 'feeling-test');
+    await db.updateProfile({ ...profileBeforePublicRead, isActive: false, loginTimeUtc: 0 }, false);
+    const publicReaderPageData = await request('/public-profile/feeling-test');
+    assert.equal(publicReaderPageData.status, 200);
+    assert.equal(publicReaderPageData.data.username, 'feeling-test');
+    assert.equal(publicReaderPageData.data.recommendations[0].title, 'Recommended Test Book');
+    assert.equal(publicReaderPageData.data.books[0].title, '');
+    assert.equal('status' in publicReaderPageData.data, false);
+    assert.equal('positionX' in publicReaderPageData.data, false);
+    const profileAfterPublicRead = (await db.listAllProfiles()).find((entry) => entry.username === 'feeling-test');
+    assert.equal(profileAfterPublicRead.isActive, false);
+    assert.equal(profileAfterPublicRead.loginTimeUtc, 0);
+    assert.equal((await request('/public-profile/unknown-reader')).status, 404);
+    const storedMax = await db.createProfile('Max');
+    const duplicateCaseProfile = await db.createProfile('max');
+    assert.equal(storedMax.username, 'max');
+    assert.equal(duplicateCaseProfile.username, 'max');
+    assert.equal((await db.listAllProfiles()).filter((entry) => entry.username.toLowerCase() === 'max').length, 1);
+    await db.updateProfile({
+      ...storedMax,
+      aboutMeBio: 'Max reader profile',
+      currentBook: 'Max Current Book',
+      currentAuthor: 'Max Author',
+      books: [{ ...storedMax.books[0], title: 'Max Current Book', author: 'Max Author' }],
+      recommendations: [{ title: 'Max Recommendation', author: 'Max Recommender', length: '280', bookReview: 'A favorite.', rating: 5, format: 'physical' }],
+    }, false);
+    const lowercaseMaxPage = await request('/public-profile/max');
+    assert.equal(lowercaseMaxPage.status, 200);
+    assert.equal(lowercaseMaxPage.data.username, 'max');
+    assert.equal(lowercaseMaxPage.data.books[0].title, 'Max Current Book');
+    assert.equal(lowercaseMaxPage.data.recommendations[0].title, 'Max Recommendation');
+    const lowercaseMaxLogin = await request('/profile/max');
+    assert.equal(lowercaseMaxLogin.status, 200);
+    assert.equal(lowercaseMaxLogin.data.username, 'max');
+    const maxSceneReaders = await request('/profiles');
+    assert.equal(maxSceneReaders.data.filter((entry) => entry.username.toLowerCase() === 'max').length, 1);
+    const newCaseProfile = await db.createProfile('NewReader');
+    const duplicateNewCaseProfile = await db.createProfile('newreader');
+    assert.equal(newCaseProfile.username, 'newreader');
+    assert.equal(duplicateNewCaseProfile.username, 'newreader');
+    assert.equal((await db.listAllProfiles()).filter((entry) => entry.username.toLowerCase() === 'newreader').length, 1);
     const bulletinRead = await request('/bulletin/read', 'POST', {
       username: 'feeling-test',
       createdAt: 1795916778444,

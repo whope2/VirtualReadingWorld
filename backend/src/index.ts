@@ -7,7 +7,7 @@ import path from 'node:path';
 
 dotenv.config();
 
-const { ensureSchema, getProfile, createProfile, updateProfile, listProfiles, listAllProfiles, getActiveProfileCount, getActiveReaderLimit, setActiveReaderLimit, resetActiveReaders, listDailyBulletinPosts, createDailyBulletinPost, setDailyBulletinPostLike, deleteDailyBulletinPost, deleteDailyBulletinPostByAuthor, resetDailyBulletinBoard, getDailyVisitStats, recordDailyVisit, getTopDailyReaders, recordLoginStreak, listReaderStreaks, recordReaderDevice, listReaderDevices, deleteReaderCompletely, enterGhostMode, reactivateFromGhost, listChatMessages, listTodayChatReaders, createChatMessage, deleteChatMessageByAuthor, deleteChatMessage, setChatMessageLike, setProfileStatusLike, createChatPing, listChatPings, clearChatPings, maintainChatRetention, dbType } = require('./db') as typeof import('./db');
+const { ensureSchema, getProfile, getProfileReadOnly, createProfile, updateProfile, listProfiles, listAllProfiles, getActiveProfileCount, getActiveReaderLimit, setActiveReaderLimit, resetActiveReaders, listDailyBulletinPosts, createDailyBulletinPost, setDailyBulletinPostLike, deleteDailyBulletinPost, deleteDailyBulletinPostByAuthor, resetDailyBulletinBoard, getDailyVisitStats, recordDailyVisit, getTopDailyReaders, recordLoginStreak, listReaderStreaks, recordReaderDevice, listReaderDevices, deleteReaderCompletely, enterGhostMode, reactivateFromGhost, listChatMessages, listTodayChatReaders, createChatMessage, deleteChatMessageByAuthor, deleteChatMessage, setChatMessageLike, setProfileStatusLike, createChatPing, listChatPings, clearChatPings, maintainChatRetention, dbType } = require('./db') as typeof import('./db');
 
 export const app = express();
 const port = Number(process.env.PORT || 4000);
@@ -455,6 +455,40 @@ app.get('/api/profile/:username', async (req, res) => {
     return res.json({ ...profile, dayStreak });
   } catch (error) {
     console.error('GET /api/profile error', error);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+app.get('/api/public-profile/:username', async (req, res) => {
+  const username = String(req.params.username || '').trim();
+  if (!username) {
+    return res.status(400).json({ error: 'username is required' });
+  }
+
+  try {
+    const profile = await getProfileReadOnly(username);
+    if (!profile) {
+      return res.status(404).json({ error: 'Reader not found.' });
+    }
+
+    return res.json({
+      username: profile.username,
+      avatarIcon: profile.avatarIcon,
+      avatarImageData: profile.avatarImageData,
+      aboutMeBio: profile.aboutMeBio,
+      aboutMeLink: profile.aboutMeLink,
+      booksRead: profile.booksRead,
+      readingGoal: profile.readingGoal,
+      favoriteAuthors: profile.favoriteAuthors,
+      books: profile.books.map(({ title, author, imageData, currentProgress, totalProgress, currentRating, format, progressMode }) => ({
+        title, author, imageData, currentProgress, totalProgress, currentRating, format, progressMode,
+      })),
+      recommendations: profile.recommendations.map(({ title, author, imageData, length, bookReview, rating, format }) => ({
+        title, author, imageData, length, bookReview, rating, format,
+      })),
+    });
+  } catch (error) {
+    console.error('GET /api/public-profile error', error);
     return res.status(500).json({ error: 'Internal server error' });
   }
 });
