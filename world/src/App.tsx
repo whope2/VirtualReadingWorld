@@ -151,7 +151,6 @@ type ProfileBookRecommendation = {
   length: string;
   bookReview: string;
   rating: number;
-  format: BookFormat;
 };
 
 type ProfileBookDraft = {
@@ -703,7 +702,6 @@ function normalizeIncomingRecommendations(value: unknown): ProfileBookRecommenda
       length: normalizeRecommendationLength(source.length),
       bookReview: typeof source.bookReview === 'string' ? source.bookReview.slice(0, 1000) : '',
       rating: normalizeRating(source.rating ?? 0),
-      format: normalizeBookFormat(source.format),
     };
   });
 }
@@ -2504,9 +2502,8 @@ function App() {
           : '',
         bookReview: currentBook.feeling.slice(0, 1000),
         rating: normalizeRating(currentBook.currentRating),
-        format: currentBook.format,
       }
-      : { title: '', author: '', imageData: '', length: '', bookReview: '', rating: 0, format: 'physical' };
+      : { title: '', author: '', imageData: '', length: '', bookReview: '', rating: 0 };
     setProfileForm((current) => ({
       ...current,
       recommendations: [...current.recommendations, nextRecommendation],

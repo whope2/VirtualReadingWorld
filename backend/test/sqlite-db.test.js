@@ -1,6 +1,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const sqlite3 = require('sqlite3');
 
 const testDbFile = path.join(__dirname, '..', 'tmp-test.sqlite');
 for (const candidate of [testDbFile, `${testDbFile}-wal`, `${testDbFile}-shm`]) {
@@ -57,7 +58,7 @@ process.env.DATABASE_FILE = testDbFile;
   });
 
   const reloaded = await db.getProfile('tester');
-  const expectedRecommendations = recommendations.map((recommendation, index) => ({
+  const expectedRecommendations = recommendations.map(({ format: _legacyFormat, ...recommendation }, index) => ({
     ...recommendation,
     length: index === 0 ? '320' : '',
   }));
@@ -87,6 +88,27 @@ process.env.DATABASE_FILE = testDbFile;
   assert.deepStrictEqual(reloaded.recommendations, expectedRecommendations);
   assert.strictEqual(reloaded.bulletinLastViewedAt, 1795916778444);
   assert.strictEqual(reloaded.bulletinLastViewedPostId, 7);
+
+  const rawDatabase = new sqlite3.Database(testDbFile);
+  const storedBooksData = await new Promise((resolve, reject) => {
+    rawDatabase.get('SELECT books_data FROM profiles WHERE username = ?', ['tester'], (error, row) => {
+      if (error) reject(error);
+      else resolve(JSON.parse(row.books_data));
+    });
+  });
+  storedBooksData.recommendations[0].format = 'ebook';
+  storedBooksData.books[0].format = 'audiobook';
+  await new Promise((resolve, reject) => {
+    rawDatabase.run('UPDATE profiles SET books_data = ? WHERE username = ?', [JSON.stringify(storedBooksData), 'tester'], (error) => {
+      rawDatabase.close();
+      if (error) reject(error);
+      else resolve();
+    });
+  });
+  await db.ensureSchema();
+  const migratedProfile = await db.getProfile('tester');
+  assert.equal('format' in migratedProfile.recommendations[0], false);
+  assert.equal(migratedProfile.books[0].format, 'audiobook');
 
   const updatedAfterBulletinRead = await db.updateProfile({
     ...reloaded,

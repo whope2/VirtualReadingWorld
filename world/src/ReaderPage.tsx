@@ -19,7 +19,6 @@ type PublicRecommendation = {
   length: string;
   bookReview: string;
   rating: number;
-  format: 'physical' | 'ebook' | 'audiobook';
 };
 
 type PublicProfile = {
@@ -51,9 +50,7 @@ function displayFormat(format: string): string {
 }
 
 function BookCover({ src, title }: { src?: string; title: string }) {
-  return src
-    ? <img className="reader-page-cover" src={src} alt={`Cover of ${title}`} />
-    : <div className="reader-page-cover reader-page-cover-empty" aria-label="No cover image">VRW</div>;
+  return src ? <img className="reader-page-cover" src={src} alt={`Cover of ${title}`} /> : null;
 }
 
 export default function ReaderPage({ username }: { username: string }) {
@@ -108,6 +105,11 @@ export default function ReaderPage({ username }: { username: string }) {
   const recommendations = profile.recommendations.filter((book) => book.title.trim() || book.author.trim());
   const aboutLink = safeExternalUrl(profile.aboutMeLink);
   const avatarSrc = profile.avatarImageData.startsWith('data:image/') ? profile.avatarImageData : '';
+  const yearlyGoal = Number(profile.readingGoal);
+  const yearlyBooksRead = Number(profile.booksRead ?? 0);
+  const yearlyProgress = Number.isFinite(yearlyGoal) && yearlyGoal > 0 && Number.isFinite(yearlyBooksRead) && yearlyBooksRead >= 0
+    ? Math.min(100, Math.round((yearlyBooksRead / yearlyGoal) * 100))
+    : null;
 
   return (
     <main className="reader-page">
@@ -139,7 +141,18 @@ export default function ReaderPage({ username }: { username: string }) {
           </div>
         </div>
         {profile.booksRead != null && profile.readingGoal != null && (
-          <div className="reader-page-yearly">{profile.booksRead} of {profile.readingGoal} books this year</div>
+          <div className="reader-page-yearly">
+            <div>{profile.booksRead} of {profile.readingGoal} books this year</div>
+            {yearlyProgress !== null && (
+              <div className="reader-page-yearly-progress" role="progressbar" aria-label="Yearly reading goal progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={yearlyProgress}>
+                <svg viewBox="0 0 100 100" aria-hidden="true">
+                  <circle className="reader-page-yearly-track" cx="50" cy="50" r="42" pathLength="100" />
+                  <circle className="reader-page-yearly-fill" cx="50" cy="50" r="42" pathLength="100" style={{ strokeDashoffset: `${100 - yearlyProgress}` }} />
+                </svg>
+                <span className="reader-page-yearly-progress-label">{yearlyProgress}%</span>
+              </div>
+            )}
+          </div>
         )}
       </header>
 
@@ -190,10 +203,10 @@ export default function ReaderPage({ username }: { username: string }) {
         {recommendations.length ? (
           <div className="reader-page-recommendation-grid">
             {recommendations.map((book, index) => (
-              <article className="reader-page-recommendation" key={`${book.title}-${index}`}>
+              <article className={`reader-page-recommendation${book.imageData ? '' : ' reader-page-recommendation-no-cover'}`} key={`${book.title}-${index}`}>
                 <BookCover src={book.imageData} title={book.title || 'Untitled'} />
                 <div className="reader-page-recommendation-info">
-                  <span className="reader-page-format">{displayFormat(book.format)}{book.length ? ` · ${book.length} pages` : ''}</span>
+                  {book.length && <span className="reader-page-format">{book.length} pages</span>}
                   <h3>{book.title || 'Untitled'}</h3>
                   {book.author && <p className="reader-page-author">{book.author}</p>}
                   {book.rating > 0 && <p className="reader-page-recommendation-rating" aria-label={`Rating ${book.rating} out of 5`}>{'★'.repeat(Math.floor(book.rating))}{book.rating % 1 ? '½' : ''}<span> {book.rating} / 5</span></p>}

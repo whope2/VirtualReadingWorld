@@ -123,7 +123,6 @@ process.env.DB_TYPE = 'sqlite';
       length: '240',
       bookReview: 'A thoughtful recommendation.',
       rating: 4.5,
-      format: 'ebook',
       hasImage: true,
     }]);
     const profileBeforePublicRead = (await db.listAllProfiles()).find((entry) => entry.username === 'feeling-test');
@@ -152,11 +151,14 @@ process.env.DB_TYPE = 'sqlite';
       books: [{ ...storedMax.books[0], title: 'Max Current Book', author: 'Max Author' }],
       recommendations: [{ title: 'Max Recommendation', author: 'Max Recommender', length: '280', bookReview: 'A favorite.', rating: 5, format: 'physical' }],
     }, false);
+    const savedMax = (await db.listAllProfiles()).find((entry) => entry.username === 'max');
+    assert.equal('format' in savedMax.recommendations[0], false);
     const lowercaseMaxPage = await request('/public-profile/max');
     assert.equal(lowercaseMaxPage.status, 200);
     assert.equal(lowercaseMaxPage.data.username, 'max');
     assert.equal(lowercaseMaxPage.data.books[0].title, 'Max Current Book');
     assert.equal(lowercaseMaxPage.data.recommendations[0].title, 'Max Recommendation');
+    assert.equal('format' in lowercaseMaxPage.data.recommendations[0], false);
     const lowercaseMaxLogin = await request('/profile/max');
     assert.equal(lowercaseMaxLogin.status, 200);
     assert.equal(lowercaseMaxLogin.data.username, 'max');

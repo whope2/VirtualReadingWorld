@@ -117,7 +117,6 @@ function normalizeRecommendations(value: unknown, fallback: ProfileBookRecommend
       length: normalizeRecommendationLength(source.length),
       bookReview: typeof source.bookReview === 'string' ? source.bookReview.slice(0, 1000) : '',
       rating: normalizeRating(source.rating),
-      format: normalizeBookFormat(source.format),
     };
   });
 }
@@ -483,8 +482,8 @@ app.get('/api/public-profile/:username', async (req, res) => {
       books: profile.books.map(({ title, author, imageData, currentProgress, totalProgress, currentRating, format, progressMode }) => ({
         title, author, imageData, currentProgress, totalProgress, currentRating, format, progressMode,
       })),
-      recommendations: profile.recommendations.map(({ title, author, imageData, length, bookReview, rating, format }) => ({
-        title, author, imageData, length, bookReview, rating, format,
+      recommendations: profile.recommendations.map(({ title, author, imageData, length, bookReview, rating }) => ({
+        title, author, imageData, length, bookReview, rating,
       })),
     });
   } catch (error) {

@@ -279,7 +279,6 @@ export type ProfileBookRecommendation = {
   length: string;
   bookReview: string;
   rating: number;
-  format: 'physical' | 'ebook' | 'audiobook';
 };
 
 export type BulletinPost = {
@@ -969,7 +968,6 @@ function parseRecommendationsData(value: unknown): ProfileBookRecommendation[] {
       length: normalizeRecommendationLength(source.length),
       bookReview: typeof source.bookReview === 'string' ? source.bookReview.slice(0, 1000) : '',
       rating: normalizeRating(source.rating),
-      format: normalizeBookFormat(source.format),
     };
   });
 }
@@ -1091,6 +1089,53 @@ function dedupeProfilesByUsername(profiles: Profile[]): Profile[] {
     preferred.set(key, current ? preferredProfile([current, profile])! : profile);
   }
   return Array.from(preferred.values());
+}
+
+function removeLegacyRecommendationFormats(value: unknown): string | null {
+  if (typeof value !== 'string' || !value.trim()) {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return null;
+  }
+  const data = parsed as Record<string, unknown>;
+  if (!Array.isArray(data.recommendations)) {
+    return null;
+  }
+  let changed = false;
+  const recommendations = data.recommendations.map((entry) => {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry) || !Object.prototype.hasOwnProperty.call(entry, 'format')) {
+      return entry;
+    }
+    changed = true;
+    const { format: _legacyFormat, ...recommendation } = entry as Record<string, unknown>;
+    return recommendation;
+  });
+  return changed ? JSON.stringify({ ...data, recommendations }) : null;
+}
+
+async function removeLegacyRecommendationFormatsFromProfiles(): Promise<void> {
+  const rows = databaseType === 'postgres'
+    ? (await pool.query(`SELECT username, books_data FROM profiles WHERE books_data LIKE '%"recommendations"%' AND books_data LIKE '%"format"%'`)).rows as Array<{ username: string; books_data: string }>
+    : await allSql<{ username: string; books_data: string }>(`SELECT username, books_data FROM profiles WHERE books_data LIKE '%"recommendations"%' AND books_data LIKE '%"format"%'`);
+
+  for (const row of rows) {
+    const cleanedData = removeLegacyRecommendationFormats(row.books_data);
+    if (cleanedData === null) {
+      continue;
+    }
+    if (databaseType === 'postgres') {
+      await pool.query('UPDATE profiles SET books_data = $1 WHERE username = $2', [cleanedData, row.username]);
+    } else {
+      await runSql('UPDATE profiles SET books_data = ? WHERE username = ?', [cleanedData, row.username]);
+    }
+  }
 }
 
 export async function ensureSchema() {
@@ -1310,6 +1355,7 @@ export async function ensureSchema() {
       VALUES ('active_reader_limit', $1)
       ON CONFLICT (key) DO NOTHING
     `, [String(DEFAULT_ACTIVE_READER_LIMIT)]);
+    await removeLegacyRecommendationFormatsFromProfiles();
     return;
   }
 
@@ -1502,6 +1548,7 @@ export async function ensureSchema() {
     INSERT OR IGNORE INTO app_settings(key, value)
     VALUES (?, ?)
   `, ['active_reader_limit', String(DEFAULT_ACTIVE_READER_LIMIT)]);
+  await removeLegacyRecommendationFormatsFromProfiles();
 }
 
 export async function getActiveReaderLimit(): Promise<number> {

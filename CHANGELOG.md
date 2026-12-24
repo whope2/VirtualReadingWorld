@@ -2,6 +2,11 @@
 
 This project uses Semantic Versioning. Update `VERSION` and add an entry here before each cloud release.
 
+## 0.1.31 - 2026-12-24
+
+- Center the public reader identity on mobile and replace yearly goal bars with a circular progress indicator.
+- Hide missing book covers on public reader pages and remove recommendation formats from stored and displayed data.
+
 ## 0.1.30 - 2026-12-24
 
 - Add public reader pages with profile, current reads, and book recommendations.
