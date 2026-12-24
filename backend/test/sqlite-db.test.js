@@ -23,6 +23,16 @@ process.env.DATABASE_FILE = testDbFile;
   const avatarImageData = 'data:image/png;base64,' + 'A'.repeat(200000);
   const firstCover = 'data:image/png;base64,Zmlyc3Q=';
   const secondCover = 'data:image/jpeg;base64,c2Vjb25k';
+  const recommendationCover = 'data:image/png;base64,cmVjb21tZW5kZWQ=';
+  const recommendations = Array.from({ length: 6 }, (_unused, index) => ({
+    title: `Recommended Book ${index + 1}`,
+    author: `Author ${index + 1}`,
+    imageData: index === 0 ? recommendationCover : '',
+    length: index === 0 ? '320 pages' : index === 1 ? '12 hours and 30 minutes' : '',
+    bookReview: `Review ${index + 1}`,
+    rating: index / 2,
+    format: index % 2 === 0 ? 'ebook' : 'physical',
+  }));
   const updated = await db.updateProfile({
     ...profile,
     currentPage: 100,
@@ -34,6 +44,7 @@ process.env.DATABASE_FILE = testDbFile;
     aboutMeLink: 'https://example.com/reader',
     booksRead: 0,
     readingGoal: 42,
+    recommendations,
     bulletinLastViewedAt: 1795916778444,
     bulletinLastViewedPostId: 7,
     books: [
@@ -46,6 +57,10 @@ process.env.DATABASE_FILE = testDbFile;
   });
 
   const reloaded = await db.getProfile('tester');
+  const expectedRecommendations = recommendations.map((recommendation, index) => ({
+    ...recommendation,
+    length: index === 0 ? '320' : '',
+  }));
   assert.ok(reloaded);
   assert.strictEqual(reloaded.currentPage, 100);
   assert.strictEqual(reloaded.totalPageCount, 800);
@@ -69,6 +84,7 @@ process.env.DATABASE_FILE = testDbFile;
   assert.strictEqual(reloaded.aboutMeLink, 'https://example.com/reader');
   assert.strictEqual(reloaded.booksRead, 0);
   assert.strictEqual(reloaded.readingGoal, 42);
+  assert.deepStrictEqual(reloaded.recommendations, expectedRecommendations);
   assert.strictEqual(reloaded.bulletinLastViewedAt, 1795916778444);
   assert.strictEqual(reloaded.bulletinLastViewedPostId, 7);
 

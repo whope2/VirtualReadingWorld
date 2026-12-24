@@ -2,6 +2,11 @@
 
 This project uses Semantic Versioning. Update `VERSION` and add an entry here before each cloud release.
 
+## 0.1.28 - 2026-12-23
+
+- Added persistent book recommendations with page length, review, rating, and cover details, including copying information from current books.
+- Improved recommendation editing and tooltip navigation, About me display, and mobile tooltip spacing.
+
 ## 0.1.27 - 2026-12-21
 
 - Added a "Finished" button to mark reading sessions complete with celebratory fireworks and confetti animations.

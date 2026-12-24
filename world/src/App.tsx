@@ -11,6 +11,7 @@ type Profile = {
   progressMode: 'pages' | 'audio';
   currentBookIndex: number;
   books: ProfileBook[];
+  recommendations?: ProfileBookRecommendation[];
   aboutMeBio?: string;
   aboutMeLink?: string;
   booksRead?: number | null;
@@ -143,6 +144,16 @@ type ProfileBook = {
   progressMode: ProgressMode;
 };
 
+type ProfileBookRecommendation = {
+  title: string;
+  author: string;
+  imageData: string;
+  length: string;
+  bookReview: string;
+  rating: number;
+  format: BookFormat;
+};
+
 type ProfileBookDraft = {
   title: string;
   author: string;
@@ -158,6 +169,7 @@ type TooltipPlacement = {
   vertical: 'top' | 'bottom' | 'side';
   horizontal: 'left' | 'center' | 'right';
   maxHeight?: number;
+  topOffset?: number;
 };
 
 type AnnouncementPayload = {
@@ -277,10 +289,16 @@ function getTooltipPlacement(
     const spaceLeft = position.x;
     const spaceRight = sceneWidth - (position.x + AVATAR_SIZE);
     const horizontal = spaceRight >= spaceLeft ? 'right' : 'left';
+    const maxHeight = Math.max(0, sceneHeight - 16);
+    const top = Math.max(8, Math.min(
+      position.y + AVATAR_SIZE / 2 - maxHeight / 2,
+      sceneHeight - maxHeight - 8,
+    ));
     return {
       vertical: 'side',
       horizontal,
-      maxHeight: Math.max(120, sceneHeight - 16),
+      maxHeight,
+      topOffset: top - position.y,
     };
   }
 
@@ -643,6 +661,39 @@ function normalizeBookFormat(value: unknown): BookFormat {
   return 'physical';
 }
 
+function normalizeRecommendationLength(value: unknown): string {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
+    return String(value);
+  }
+  if (typeof value !== 'string') {
+    return '';
+  }
+  const trimmed = value.trim();
+  if (/^\d+$/.test(trimmed)) {
+    return trimmed;
+  }
+  const legacyPages = trimmed.match(/^(\d+)\s+pages?$/i);
+  return legacyPages?.[1] ?? '';
+}
+
+function normalizeIncomingRecommendations(value: unknown): ProfileBookRecommendation[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.map((entry) => {
+    const source = typeof entry === 'object' && entry !== null ? entry as Partial<ProfileBookRecommendation> : {};
+    return {
+      title: typeof source.title === 'string' ? source.title.slice(0, 200) : '',
+      author: typeof source.author === 'string' ? source.author.slice(0, 120) : '',
+      imageData: typeof source.imageData === 'string' ? source.imageData : '',
+      length: normalizeRecommendationLength(source.length),
+      bookReview: typeof source.bookReview === 'string' ? source.bookReview.slice(0, 1000) : '',
+      rating: normalizeRating(source.rating ?? 0),
+      format: normalizeBookFormat(source.format),
+    };
+  });
+}
+
 function clampBookIndex(value: unknown): number {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) {
@@ -894,6 +945,8 @@ function App() {
   const [profileForm, setProfileForm] = useState({
     books: profileToBookDrafts([createDefaultBook(0), createDefaultBook(1), createDefaultBook(2), createDefaultBook(3)]),
     editingBookIndex: 0,
+    recommendations: [] as ProfileBookRecommendation[],
+    editingRecommendationIndex: 0,
     favoriteAuthors: '',
     backgroundScene: 'ocean-beach',
     aboutMeBio: '',
@@ -901,6 +954,7 @@ function App() {
     booksRead: '',
     readingGoal: '',
   });
+  const [recommendationSourceBookIndex, setRecommendationSourceBookIndex] = useState(0);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [avatarPosition, setAvatarPosition] = useState(DEFAULT_POSITION);
@@ -914,6 +968,7 @@ function App() {
   const [pinnedReaderUsername, setPinnedReaderUsername] = useState<string | null>(null);
   const [tooltipBookSelection, setTooltipBookSelection] = useState<{ username: string; bookIndex: number; currentBookIndex: number } | null>(null);
   const [aboutMePopupUsername, setAboutMePopupUsername] = useState<string | null>(null);
+  const [recommendationPopupIndex, setRecommendationPopupIndex] = useState(0);
   const [announcementMessage, setAnnouncementMessage] = useState('');
   const [otherReaders, setOtherReaders] = useState<SceneReader[]>([]);
   const [activeReaderLimit, setActiveReaderLimit] = useState(10);
@@ -924,6 +979,7 @@ function App() {
   const [totalReadingMinutes, setTotalReadingMinutes] = useState(0);
   const [topDailyReaders, setTopDailyReaders] = useState<DailyTopReader[]>([]);
   const [isProfileCollapsed, setIsProfileCollapsed] = useState(false);
+  const [isRecommendationsCollapsed, setIsRecommendationsCollapsed] = useState(false);
   const [loginMode, setLoginMode] = useState<LoginMode>('reader');
   const [browserNow, setBrowserNow] = useState(Date.now());
   const [likedBookSessionKeys, setLikedBookSessionKeys] = useState<Set<string>>(new Set());
@@ -1028,6 +1084,8 @@ function App() {
             setProfileForm({
               books: profileToBookDrafts(books),
               editingBookIndex: currentBookIndex,
+              recommendations: [],
+              editingRecommendationIndex: 0,
               favoriteAuthors: observerProfile.favoriteAuthors.join(', '),
               backgroundScene: observerProfile.backgroundScene || 'ocean-beach',
               aboutMeBio: '',
@@ -1339,6 +1397,7 @@ function App() {
         ...current,
         books: profileToBookDrafts(books),
         editingBookIndex: currentBookIndex,
+        recommendations: normalizeIncomingRecommendations(profile.recommendations),
         favoriteAuthors: profile.favoriteAuthors.join(', '),
         backgroundScene: current.backgroundScene || profile.backgroundScene || 'ocean-beach',
       }));
@@ -2110,7 +2169,7 @@ function App() {
 
   const persistProfile = async (
     overrides: Partial<Profile> = {},
-    mode: 'all' | 'status' | 'books' | 'aboutMe' | 'avatar' = 'all',
+    mode: 'all' | 'status' | 'books' | 'aboutMe' | 'avatar' | 'recommendations' = 'all',
   ) => {
     const currentProfile = profileRef.current ?? profile;
     const currentProfileForm = profileFormRef.current;
@@ -2133,6 +2192,7 @@ function App() {
 
     const sessionVersion = sessionVersionRef.current;
     const shouldSendBooks = mode === 'all' || mode === 'books';
+    const shouldSendRecommendations = mode === 'all' || mode === 'recommendations';
     const shouldSendStatus = mode === 'all' || mode === 'status';
     const shouldSendFullProfile = mode === 'all';
     const shouldSendAboutMe = mode === 'all' || mode === 'aboutMe';
@@ -2206,6 +2266,10 @@ function App() {
         payload.totalPageCount = 0;
         payload.progressMode = 'pages';
       }
+    }
+
+    if (shouldSendRecommendations) {
+      payload.recommendations = normalizeIncomingRecommendations(currentProfileForm.recommendations);
     }
 
     if (shouldSendStatus) {
@@ -2285,6 +2349,7 @@ function App() {
 
       const savedScene = data?.backgroundScene || currentProfileForm.backgroundScene || currentProfile.backgroundScene || 'ocean-beach';
       const normalizedIncoming = normalizeIncomingBooks(data as Partial<Profile>);
+      const normalizedRecommendations = normalizeIncomingRecommendations(data?.recommendations ?? currentProfile.recommendations);
       const savedBook = normalizedIncoming.books[normalizedIncoming.currentBookIndex] ?? normalizedIncoming.books[0];
       const persistedAvatarImageData = typeof data?.avatarImageData === 'string'
         ? data.avatarImageData
@@ -2294,6 +2359,7 @@ function App() {
           ...(current ?? {}),
           ...data,
           books: normalizedIncoming.books,
+          recommendations: normalizedRecommendations,
           currentBookIndex: normalizedIncoming.currentBookIndex,
           currentBook: savedBook?.title ?? data?.currentBook,
           currentAuthor: savedBook?.author ?? data?.currentAuthor,
@@ -2315,6 +2381,7 @@ function App() {
           ...current,
           books: profileToBookDrafts(normalizedIncoming.books),
           editingBookIndex: normalizedIncoming.currentBookIndex,
+          recommendations: normalizedRecommendations,
           backgroundScene: savedScene,
           aboutMeBio: data?.aboutMeBio || '',
           aboutMeLink: data?.aboutMeLink || '',
@@ -2322,6 +2389,12 @@ function App() {
           readingGoal: data?.readingGoal == null ? '' : String(data.readingGoal),
         }));
         setScenePreview(savedScene);
+      } else if (shouldSendRecommendations) {
+        setProfileForm((current) => ({
+          ...current,
+          recommendations: normalizedRecommendations,
+          editingRecommendationIndex: Math.min(current.editingRecommendationIndex, Math.max(0, normalizedRecommendations.length - 1)),
+        }));
       } else if (shouldSendAvatar) {
         setAvatarIconDraft(data?.avatarIcon || nextAvatarIcon || currentProfile.avatarIcon || '📚');
         setAvatarImageData(persistedAvatarImageData);
@@ -2393,6 +2466,47 @@ function App() {
       return;
     }
     await persistProfile({}, 'books');
+  };
+
+  const saveRecommendations = async () => {
+    if (!profile || profile.isObserver) {
+      return;
+    }
+    await persistProfile({}, 'recommendations');
+  };
+
+  const addRecommendation = (copyCurrentBook: boolean, sourceBookIndex = safeEditingBookIndex) => {
+    const currentBook = profileForm.books[sourceBookIndex];
+    const currentBookMode = currentBook ? progressModeForFormat(currentBook.format) : 'pages';
+    const nextRecommendation: ProfileBookRecommendation = copyCurrentBook && currentBook
+      ? {
+        title: currentBook.title.slice(0, 200),
+        author: currentBook.author.slice(0, 120),
+        imageData: currentBook.imageData,
+        length: currentBookMode === 'pages'
+          ? normalizeRecommendationLength(parseDraftProgress(currentBook.totalProgress, currentBookMode))
+          : '',
+        bookReview: currentBook.feeling.slice(0, 1000),
+        rating: normalizeRating(currentBook.currentRating),
+        format: currentBook.format,
+      }
+      : { title: '', author: '', imageData: '', length: '', bookReview: '', rating: 0, format: 'physical' };
+    setProfileForm((current) => ({
+      ...current,
+      recommendations: [...current.recommendations, nextRecommendation],
+      editingRecommendationIndex: current.recommendations.length,
+    }));
+  };
+
+  const deleteRecommendation = () => {
+    setProfileForm((current) => {
+      const recommendations = current.recommendations.filter((_book, index) => index !== safeRecommendationIndex);
+      return {
+        ...current,
+        recommendations,
+        editingRecommendationIndex: Math.min(safeRecommendationIndex, Math.max(0, recommendations.length - 1)),
+      };
+    });
   };
 
   const handleLeave = async () => {
@@ -2517,6 +2631,8 @@ function App() {
         setProfileForm({
           books: profileToBookDrafts(books),
           editingBookIndex: currentBookIndex,
+          recommendations: [],
+          editingRecommendationIndex: 0,
           favoriteAuthors: observerProfile.favoriteAuthors.join(', '),
           backgroundScene: observerProfile.backgroundScene || 'ocean-beach',
           aboutMeBio: '',
@@ -2568,6 +2684,7 @@ function App() {
   const activeTooltipUsername = pinnedReaderUsername ?? hoveredReaderUsername;
   useEffect(() => {
     setTooltipBookSelection(null);
+    setAboutMePopupUsername(null);
   }, [activeTooltipUsername]);
   const [tooltipHeight, setTooltipHeight] = useState(0);
   useLayoutEffect(() => {
@@ -2578,6 +2695,14 @@ function App() {
   const isSceneExpanded = isSceneImmersive || isSceneNativeFullscreen;
 
   const safeEditingBookIndex = clampBookIndex(profileForm.editingBookIndex);
+  const recommendationSourceBookOptions = BOOK_SLOT_OPTIONS.filter((slot) => Boolean(profileForm.books[slot.index]?.title.trim()));
+  const activeRecommendationSourceBookIndex = recommendationSourceBookOptions.some((slot) => slot.index === recommendationSourceBookIndex)
+    ? recommendationSourceBookIndex
+    : recommendationSourceBookOptions[0]?.index ?? 0;
+  const safeRecommendationIndex = Math.max(0, Math.min(profileForm.editingRecommendationIndex, profileForm.recommendations.length - 1));
+  const editingRecommendation = profileForm.recommendations[safeRecommendationIndex] ?? {
+    title: '', author: '', imageData: '', bookReview: '', rating: 0, format: 'physical' as BookFormat,
+  };
   const activeReaderCount = profile?.isObserver ? otherReaders.length : otherReaders.length + 1;
 
   // Recipients for the chat dropdown: people who wrote to you, readers here now, then anyone else in today's chat.
@@ -2753,6 +2878,10 @@ function App() {
   const currentRatingValue = normalizeRating(editingBook.currentRating ?? 0);
   const ratingSliderStyle = {
     ['--rating-fill' as string]: `${(currentRatingValue / 5) * 100}%`,
+  } as React.CSSProperties;
+  const recommendationRatingValue = normalizeRating(editingRecommendation.rating);
+  const recommendationRatingSliderStyle = {
+    ['--rating-fill' as string]: `${(recommendationRatingValue / 5) * 100}%`,
   } as React.CSSProperties;
 
   const renderAvatarContent = (reader: { avatarIcon?: string; avatarImageData?: string; isObserver?: boolean }, fallbackIcon: string = '📚') => {
@@ -3458,7 +3587,12 @@ function App() {
     const aboutMeLink = safeExternalUrl(reader.aboutMeLink);
     const hasReadingStatus = reader.booksRead != null || reader.readingGoal != null;
     const readingProgress = readingGoalProgress(reader.booksRead, reader.readingGoal);
-    const hasAboutMe = Boolean(reader.aboutMeBio?.trim() || aboutMeLink || hasReadingStatus);
+    const recommendations = normalizeIncomingRecommendations(reader.recommendations);
+    const hasRecommendations = recommendations.length > 0;
+    const safeRecommendationPopupIndex = Math.max(0, Math.min(recommendationPopupIndex, recommendations.length - 1));
+    const recommendationForPopup = recommendations[safeRecommendationPopupIndex];
+    const hasAboutMe = Boolean(reader.aboutMeBio?.trim() || aboutMeLink || hasReadingStatus || hasRecommendations);
+    const isAboutMeOpen = aboutMePopupUsername === reader.username;
     const betweenBooksActive = !hasDisplayedBook || safeBookIndex === BETWEEN_BOOKS_INDEX
       || (typeof currentBookDetails?.title === 'string' && currentBookDetails.title.trim().toLowerCase() === BETWEEN_BOOKS_TITLE.toLowerCase());
     const likeCount = normalizeLikeCount(matchingPolledBook?.likeCount ?? currentBookDetails?.likeCount ?? 0);
@@ -3476,12 +3610,16 @@ function App() {
         className={`avatar-tooltip ${tooltipPlacementClass(tooltipPlacement)}`}
         style={tooltipPlacement.vertical === 'side' ? {
           maxHeight: tooltipPlacement.maxHeight,
+          top: tooltipPlacement.topOffset,
+          transform: 'none',
           overflowY: 'auto',
           overflowX: 'hidden',
         } : undefined}
         onClick={(event) => event.stopPropagation()}
         onPointerDown={(event) => event.stopPropagation()}
       >
+        {!isAboutMeOpen && (
+          <>
         {!betweenBooksActive && (
           <div className="tooltip-like-inline-row">
             {availableBookIndices.length > 1 && (
@@ -3558,6 +3696,8 @@ function App() {
             {renderRatingStars(reader.books[safeBookIndex].currentRating ?? 0)}
           </div>
         )}
+          </>
+        )}
         {profile && (hasAboutMe || (reader.username !== profile.username && !profile.isObserver)) && (
           <div className="tooltip-actions">
             <div className="tooltip-chat-row">
@@ -3565,10 +3705,13 @@ function App() {
                 <button
                   type="button"
                   className="tooltip-chat-button"
-                  aria-expanded={aboutMePopupUsername === reader.username}
-                  onClick={() => setAboutMePopupUsername((current) => current === reader.username ? null : reader.username)}
+                  aria-expanded={isAboutMeOpen}
+                  onClick={() => {
+                    const closing = isAboutMeOpen;
+                    setAboutMePopupUsername(closing ? null : reader.username);
+                  }}
                 >
-                  About me
+                  {isAboutMeOpen ? 'Book info' : 'About me'}
                 </button>
               )}
               {!profile.isObserver && reader.username !== profile.username && (
@@ -3581,7 +3724,7 @@ function App() {
                 </button>
               )}
             </div>
-            {hasAboutMe && aboutMePopupUsername === reader.username && (
+            {hasAboutMe && isAboutMeOpen && (
               <div className="about-me-popup" role="dialog" aria-label={`${reader.username}'s About me`}>
                 <div className="about-me-popup-header">
                   <strong>About {reader.username}</strong>
@@ -3589,7 +3732,9 @@ function App() {
                     type="button"
                     className="about-me-popup-close"
                     aria-label="Close About me"
-                    onClick={() => setAboutMePopupUsername(null)}
+                    onClick={() => {
+                      setAboutMePopupUsername(null);
+                    }}
                   >
                     ×
                   </button>
@@ -3601,6 +3746,26 @@ function App() {
                   <div className="reading-goal-progress reading-goal-progress-tooltip" role="progressbar" aria-label="Reading goal progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={readingProgress}>
                     <span className="reading-goal-progress-fill" style={{ width: `${readingProgress}%` }} />
                     <span className="reading-goal-progress-label">{readingProgress}%</span>
+                  </div>
+                )}
+                {hasRecommendations && (
+                  <div className="reader-recommendations">
+                    <strong className="reader-recommendations-heading">Book Recs ({recommendations.length})</strong>
+                    {recommendationForPopup && (
+                      <div className="reader-recommendations-viewer" role="region" aria-label={`${reader.username}'s book recommendations`}>
+                        <div className="reader-recommendations-navigation">
+                          <button type="button" className="tooltip-book-nav-button" aria-label="Previous recommendation" title="Previous recommendation" onClick={() => setRecommendationPopupIndex((index) => (index - 1 + recommendations.length) % recommendations.length)}>‹</button>
+                          <span aria-live="polite">{safeRecommendationPopupIndex + 1} / {recommendations.length}</span>
+                          <button type="button" className="tooltip-book-nav-button" aria-label="Next recommendation" title="Next recommendation" onClick={() => setRecommendationPopupIndex((index) => (index + 1) % recommendations.length)}>›</button>
+                        </div>
+                        {recommendationForPopup.imageData && <img className="reader-recommendation-cover" src={recommendationForPopup.imageData} alt={`Cover of ${recommendationForPopup.title || 'recommended book'}`} />}
+                        <strong className="reader-recommendation-title">{recommendationForPopup.title || 'Untitled book'}</strong>
+                        {recommendationForPopup.author && <span className="reader-recommendation-author">{recommendationForPopup.author}</span>}
+                        {recommendationForPopup.length && <span className="reader-recommendation-length">{recommendationForPopup.length} pages</span>}
+                        {recommendationForPopup.rating > 0 && <div className="reader-recommendation-rating">{renderRatingStars(recommendationForPopup.rating)}</div>}
+                        {recommendationForPopup.bookReview.trim() && <p className="reader-recommendation-review">{recommendationForPopup.bookReview}</p>}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -3654,6 +3819,34 @@ function App() {
       }));
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Unable to upload book cover.');
+    }
+  };
+
+  const handleRecommendationCoverUpload = async (event: React.ChangeEvent<HTMLInputElement>, recommendationIndex: number) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setError('Please choose an image file for the recommendation cover.');
+      return;
+    }
+
+    const sessionVersion = sessionVersionRef.current;
+    try {
+      const imageData = await resizeImageDataUrl(file, {
+        targetWidth: 360,
+        targetHeight: 480,
+        outputType: 'image/jpeg',
+        quality: 0.85,
+        padToBounds: false,
+      });
+      if (sessionVersion !== sessionVersionRef.current) return;
+      setProfileForm((current) => ({
+        ...current,
+        recommendations: current.recommendations.map((book, index) => index === recommendationIndex ? { ...book, imageData } : book),
+      }));
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Unable to upload recommendation cover.');
     }
   };
 
@@ -4357,7 +4550,7 @@ function App() {
                 </div>
                 <div className="profile-field profile-field-divider">
                   <div className="simple-divider" aria-hidden="true" />
-                  <label>Editing current book</label>
+                  <label>Editing current books</label>
                   <div className="book-slot-tabs" role="tablist" aria-label="Book slots">
                     {BOOK_SLOT_OPTIONS.map((slot) => (
                       <button
@@ -4674,6 +4867,203 @@ function App() {
               </div>
             )}
           </aside>
+
+          {!profile.isObserver && (
+            <section className={`bulletin-board recommendations-board ${isRecommendationsCollapsed ? 'bulletin-board-collapsed' : ''}`} aria-label="Book recommendations">
+              <div className="bulletin-board-header">
+                <div className="bulletin-board-header-main">
+                  <h3>Book Recommendations</h3>
+                  <p>Books you have finished and would recommend.</p>
+                </div>
+                <div className="recommendation-header-actions">
+                  <button
+                    type="button"
+                    className="profile-collapse-button"
+                    onClick={() => setIsRecommendationsCollapsed((current) => !current)}
+                    aria-expanded={!isRecommendationsCollapsed}
+                    aria-controls="recommendations-board-body"
+                    aria-label={isRecommendationsCollapsed ? 'Expand book recommendations' : 'Minimize book recommendations'}
+                    title={isRecommendationsCollapsed ? 'Expand book recommendations' : 'Minimize book recommendations'}
+                  >
+                    {isRecommendationsCollapsed ? '▢' : '—'}
+                  </button>
+                </div>
+              </div>
+              {!isRecommendationsCollapsed && (
+                <div id="recommendations-board-body" className="bulletin-board-body recommendation-board-body">
+                  <div className="recommendation-copy-row">
+                    <span className="recommendation-copy-label">Copy from current books</span>
+                    <select
+                      className="recommendation-source-select"
+                      aria-label="Choose a current book to copy"
+                      value={activeRecommendationSourceBookIndex}
+                      onChange={(event) => setRecommendationSourceBookIndex(Number(event.target.value))}
+                    >
+                      {recommendationSourceBookOptions.map((slot) => {
+                        const title = profileForm.books[slot.index]?.title.trim();
+                        return <option key={`recommendation-source-${slot.index}`} value={slot.index}>{title}</option>;
+                      })}
+                    </select>
+                    <button
+                      type="button"
+                      className="recommendation-copy-icon-button"
+                      onClick={() => addRecommendation(true, activeRecommendationSourceBookIndex)}
+                      disabled={recommendationSourceBookOptions.length === 0}
+                      aria-label="Copy selected current book to recommendations"
+                      title="Copy selected current book to recommendations"
+                    >
+                      <span aria-hidden="true">⧉</span>
+                    </button>
+                  </div>
+                  <div className="recommendation-toolbar">
+                    {profileForm.recommendations.length > 0 && (
+                      <div className="recommendation-navigation" aria-label="Recommendation navigation">
+                        <button
+                          type="button"
+                          className="profile-collapse-button recommendation-nav-button"
+                          aria-label="Previous recommendation"
+                          title="Previous recommendation"
+                          onClick={() => setProfileForm((current) => ({
+                            ...current,
+                            editingRecommendationIndex: (safeRecommendationIndex - 1 + current.recommendations.length) % current.recommendations.length,
+                          }))}
+                        >
+                          ‹
+                        </button>
+                        <select
+                          className="recommendation-select"
+                          aria-label="Select recommendation"
+                          value={safeRecommendationIndex}
+                          onChange={(event) => setProfileForm((current) => ({ ...current, editingRecommendationIndex: Number(event.target.value) }))}
+                        >
+                          {profileForm.recommendations.map((book, index) => (
+                            <option key={`recommendation-${index}`} value={index}>
+                              {index + 1}. {book.title.trim() || `Book ${index + 1}`}
+                            </option>
+                          ))}
+                        </select>
+                        <span className="recommendation-position" aria-live="polite">{safeRecommendationIndex + 1} / {profileForm.recommendations.length}</span>
+                        <button
+                          type="button"
+                          className="profile-collapse-button recommendation-nav-button"
+                          aria-label="Next recommendation"
+                          title="Next recommendation"
+                          onClick={() => setProfileForm((current) => ({
+                            ...current,
+                            editingRecommendationIndex: (safeRecommendationIndex + 1) % current.recommendations.length,
+                          }))}
+                        >
+                          ›
+                        </button>
+                      </div>
+                    )}
+                    <div className="recommendation-editor-actions">
+                      <button
+                        type="button"
+                        className="profile-collapse-button recommendation-add-button"
+                        aria-label="Add recommendation"
+                        title="Add recommendation"
+                        onClick={() => addRecommendation(false)}
+                      >
+                        +
+                      </button>
+                      <button
+                        type="button"
+                        className="bulletin-delete-button recommendation-delete-button"
+                        onClick={deleteRecommendation}
+                        disabled={profileForm.recommendations.length === 0}
+                        aria-label="Delete recommendation"
+                        title="Delete recommendation"
+                      >
+                        <span aria-hidden="true">🗑️</span>
+                      </button>
+                    </div>
+                  </div>
+                  {profileForm.recommendations.length === 0 ? (
+                    <p className="recommendation-empty">No recommendations yet.</p>
+                  ) : (
+                    <div className="book-editor-box recommendation-editor-box">
+                      <div className="book-editor-title">Recommendation {safeRecommendationIndex + 1} of {profileForm.recommendations.length}</div>
+                      <div className="profile-field">
+                        <label htmlFor="recommendationTitle">Book title</label>
+                        <input id="recommendationTitle" maxLength={200} value={editingRecommendation.title} onChange={(event) => {
+                          const title = event.target.value;
+                          setProfileForm((current) => ({ ...current, recommendations: current.recommendations.map((book, index) => index === safeRecommendationIndex ? { ...book, title } : book) }));
+                        }} />
+                      </div>
+                      <div className="profile-field">
+                        <label htmlFor="recommendationAuthor">Author</label>
+                        <input id="recommendationAuthor" maxLength={120} value={editingRecommendation.author} onChange={(event) => {
+                          const author = event.target.value;
+                          setProfileForm((current) => ({ ...current, recommendations: current.recommendations.map((book, index) => index === safeRecommendationIndex ? { ...book, author } : book) }));
+                        }} />
+                      </div>
+                      <div className="profile-field book-cover-field">
+                        <div className="book-cover-editor">
+                          <div className="book-cover-heading-row">
+                            <label htmlFor={`recommendationCoverUpload-${safeRecommendationIndex}`}>Book cover</label>
+                            <label className="bulletin-image-upload-button book-cover-upload-button" htmlFor={`recommendationCoverUpload-${safeRecommendationIndex}`}>
+                              {editingRecommendation.imageData ? 'Update image' : 'Add image'}
+                            </label>
+                            <input
+                              id={`recommendationCoverUpload-${safeRecommendationIndex}`}
+                              className="bulletin-image-upload-input"
+                              type="file"
+                              accept="image/*"
+                              onChange={(event) => void handleRecommendationCoverUpload(event, safeRecommendationIndex)}
+                            />
+                          </div>
+                          {editingRecommendation.imageData && (
+                            <div className="book-cover-preview-row">
+                              <img className="book-cover-preview" src={editingRecommendation.imageData} alt={`Cover of ${editingRecommendation.title || 'recommended book'}`} />
+                              <button type="button" className="bulletin-delete-button book-cover-remove-button" aria-label="Remove recommendation cover" title="Remove recommendation cover" onClick={() => setProfileForm((current) => ({
+                                ...current,
+                                recommendations: current.recommendations.map((book, index) => index === safeRecommendationIndex ? { ...book, imageData: '' } : book),
+                              }))}><span aria-hidden="true">🗑️</span></button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <div className="profile-field">
+                        <label htmlFor="recommendationLength">Length (pages)</label>
+                        <input id="recommendationLength" type="text" inputMode="numeric" pattern="[0-9]*" maxLength={12} value={editingRecommendation.length} onChange={(event) => {
+                          const length = event.target.value;
+                          if (!/^\d*$/.test(length)) return;
+                          setProfileForm((current) => ({ ...current, recommendations: current.recommendations.map((book, index) => index === safeRecommendationIndex ? { ...book, length } : book) }));
+                        }} />
+                      </div>
+                      <div className="profile-field">
+                        <label htmlFor="recommendationReview">Book review</label>
+                        <textarea id="recommendationReview" rows={5} maxLength={1000} value={editingRecommendation.bookReview} onChange={(event) => {
+                          const bookReview = event.target.value.slice(0, 1000);
+                          setProfileForm((current) => ({ ...current, recommendations: current.recommendations.map((book, index) => index === safeRecommendationIndex ? { ...book, bookReview } : book) }));
+                        }} />
+                        <span className="bulletin-char-count profile-field-char-count">{editingRecommendation.bookReview.length}/1000</span>
+                      </div>
+                      <div className="profile-field rating-field">
+                        <label htmlFor="recommendationRating">Rating</label>
+                        <div className="rating-control">
+                          <input id="recommendationRating" className="rating-slider" type="range" min={0} max={5} step={0.5} value={recommendationRatingValue} style={recommendationRatingSliderStyle} onChange={(event) => {
+                            const rating = normalizeRating(Number(event.target.value));
+                            setProfileForm((current) => ({ ...current, recommendations: current.recommendations.map((book, index) => index === safeRecommendationIndex ? { ...book, rating } : book) }));
+                          }} aria-label="Recommendation rating" />
+                          <div className="rating-display-row">
+                            <div className="rating-stars" aria-hidden="true">{renderRatingStars(editingRecommendation.rating)}</div>
+                            <div className="rating-readout">{formatRatingLabel(editingRecommendation.rating)}</div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  <div className="profile-section-action-row">
+                    <button type="button" className="secondary profile-partial-save-button" onClick={() => void saveRecommendations()} disabled={loading}>
+                      {loading ? 'Updating…' : 'Update recommendations'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
 
           {!profile.isObserver && (
             <section ref={chatBoardRef} className={`bulletin-board chat-board ${isChatCollapsed ? 'bulletin-board-collapsed' : ''}`} aria-label="Live book chat">

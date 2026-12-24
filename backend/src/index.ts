@@ -19,6 +19,8 @@ const announcementFilePath = process.env.ANNOUNCEMENT_FILE
 
 type BookFormat = 'physical' | 'ebook' | 'audiobook';
 
+type ProfileBookRecommendation = import('./db').ProfileBookRecommendation;
+
 type ProfileBookPayload = {
   title: string;
   author: string;
@@ -86,6 +88,38 @@ function normalizeBookFormat(value: unknown): BookFormat {
     return value;
   }
   return 'physical';
+}
+
+function normalizeRecommendationLength(value: unknown): string {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
+    return String(value);
+  }
+  if (typeof value !== 'string') {
+    return '';
+  }
+  const trimmed = value.trim();
+  if (/^\d+$/.test(trimmed)) {
+    return trimmed;
+  }
+  return trimmed.match(/^(\d+)\s+pages?$/i)?.[1] ?? '';
+}
+
+function normalizeRecommendations(value: unknown, fallback: ProfileBookRecommendation[]): ProfileBookRecommendation[] {
+  if (!Array.isArray(value)) {
+    return fallback;
+  }
+  return value.map((entry) => {
+    const source = typeof entry === 'object' && entry !== null ? entry as Record<string, unknown> : {};
+    return {
+      title: typeof source.title === 'string' ? source.title.slice(0, 200) : '',
+      author: typeof source.author === 'string' ? source.author.slice(0, 120) : '',
+      imageData: typeof source.imageData === 'string' ? source.imageData : '',
+      length: normalizeRecommendationLength(source.length),
+      bookReview: typeof source.bookReview === 'string' ? source.bookReview.slice(0, 1000) : '',
+      rating: normalizeRating(source.rating),
+      format: normalizeBookFormat(source.format),
+    };
+  });
 }
 
 function clampBookIndex(value: unknown): number {
@@ -427,7 +461,7 @@ app.put('/api/profile/:username', async (req, res) => {
     return res.status(400).json({ error: 'username is required' });
   }
 
-  const { books, currentBookIndex, currentBook, currentAuthor, currentPage, totalPageCount, progressMode, favoriteAuthors, status, aboutMeBio, aboutMeLink, booksRead, readingGoal, positionX, positionY, avatarIcon, avatarImageData, backgroundScene, isActive, loginTimeUtc } = req.body ?? {};
+  const { books, recommendations, currentBookIndex, currentBook, currentAuthor, currentPage, totalPageCount, progressMode, favoriteAuthors, status, aboutMeBio, aboutMeLink, booksRead, readingGoal, positionX, positionY, avatarIcon, avatarImageData, backgroundScene, isActive, loginTimeUtc } = req.body ?? {};
 
   for (const value of [booksRead, readingGoal]) {
     if (value !== undefined && value !== null && (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0)) {
@@ -539,6 +573,7 @@ app.put('/api/profile/:username', async (req, res) => {
       progressMode: progressMode !== undefined ? parsedProgressMode : selectedBook.progressMode,
       currentBookIndex: parsedCurrentBookIndex,
       books: normalizedBooks,
+      recommendations: normalizeRecommendations(recommendations, profile.recommendations),
       favoriteAuthors: authors,
       status: parsedStatus,
       aboutMeBio: typeof aboutMeBio === 'string' ? aboutMeBio.trim().slice(0, 280) : profile.aboutMeBio,

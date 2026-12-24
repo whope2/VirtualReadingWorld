@@ -101,6 +101,7 @@ header .app-tagline {
   grid-template-areas:
     'scene'
     'profile'
+    'recommendations'
     'chat'
     'board';
   align-items: start;
@@ -339,6 +340,169 @@ header .app-tagline {
   min-height: 0;
 }
 
+.recommendations-board {
+  grid-area: recommendations;
+  min-height: 0;
+  min-width: 0;
+}
+
+.recommendation-header-actions,
+.recommendation-editor-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 14px;
+}
+
+.recommendation-add-button {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.recommendation-board-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.recommendation-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.recommendation-copy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.recommendation-navigation {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.recommendation-select {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  margin: 0;
+  padding: 5px 8px;
+  border: 1px solid rgba(52, 76, 118, 0.18);
+  border-radius: 8px;
+  background: #ffffff;
+  color: #2a4a74;
+  font-size: 0.84rem;
+}
+
+.recommendation-position {
+  flex: 0 0 auto;
+  color: #60748f;
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.recommendation-nav-button {
+  flex: 0 0 30px;
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.recommendation-nav-button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.recommendation-select option {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.recommendation-action-button {
+  width: auto;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.recommendation-copy-icon-button {
+  width: auto;
+  min-width: 0;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: #64748b;
+  font-size: 1.2rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.recommendation-copy-icon-button:hover {
+  background: transparent;
+  opacity: 0.75;
+}
+
+.recommendation-copy-label {
+  color: #4f6480;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.recommendation-source-select {
+  flex: 1 1 150px;
+  width: auto;
+  min-width: 120px;
+  max-width: 240px;
+  height: 36px;
+  margin: 0;
+  padding: 5px 8px;
+  border: 1px solid rgba(52, 76, 118, 0.2);
+  border-radius: 8px;
+  background: #ffffff;
+  color: #2a4a74;
+  font-size: 0.82rem;
+}
+
+.recommendation-delete-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.recommendation-editor-box {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.recommendation-empty {
+  margin: 0;
+  padding: 18px 4px;
+  color: #60748f;
+}
+
+.recommendation-editor-box textarea {
+  width: 100%;
+  min-height: 110px;
+  box-sizing: border-box;
+  resize: vertical;
+}
+
+.recommendation-editor-box .rating-display-row {
+  justify-content: space-between;
+}
+
 .bulletin-feed.chat-feed {
   min-height: 240px;
   max-height: 380px;
@@ -566,6 +730,75 @@ header .app-tagline {
 
 .about-me-popup .about-me-reading-status {
   margin: 6px 0 0;
+}
+
+.reader-recommendations {
+  margin-top: 16px;
+}
+
+.reader-recommendations-heading {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 0.8rem;
+}
+
+.reader-recommendations-viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 260px;
+  overflow: auto;
+  margin-top: 7px;
+  padding: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.reader-recommendations-navigation {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+
+.reader-recommendations-navigation .tooltip-book-nav-button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.reader-recommendation-cover {
+  width: 100%;
+  max-height: 150px;
+  object-fit: contain;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.16);
+}
+
+.reader-recommendation-title,
+.reader-recommendation-author {
+  overflow-wrap: anywhere;
+}
+
+.reader-recommendation-author {
+  color: rgba(255, 255, 255, 0.74);
+  font-size: 0.74rem;
+}
+
+.reader-recommendation-length {
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 0.76rem;
+}
+
+.reader-recommendation-rating .rating-stars {
+  justify-content: flex-start;
+}
+
+.reader-recommendation-review {
+  margin: 3px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .reading-goal-progress {
@@ -998,6 +1231,16 @@ header .app-tagline {
 }
 
 @media (max-width: 640px) {
+  .reader-recommendations {
+    margin-top: 16px;
+  }
+
+  .reader-recommendations-viewer {
+    margin-top: 4px;
+    padding: 6px;
+    gap: 4px;
+  }
+
   .scene-shell {
     gap: 16px;
   }
