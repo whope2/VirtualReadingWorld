@@ -92,7 +92,12 @@
     body.replaceChildren();
     const filter = byId('reader-filter').value.trim().toLowerCase();
     const readers = snapshot.readers.filter((reader) => {
-      const searchable = [reader.username, reader.status, ...reader.books.map((book) => `${book.title} ${book.author}`)].join(' ').toLowerCase();
+        const searchable = [
+          reader.username,
+          reader.status,
+          ...reader.books.map((book) => `${book.title} ${book.author}`),
+          ...reader.recommendations.map((book) => `${book.title} ${book.author} ${book.length} ${book.bookReview}`),
+        ].join(' ').toLowerCase();
       return searchable.includes(filter);
     });
     if (!readers.length) {
@@ -123,6 +128,12 @@
         const progressUnit = book.progressMode === 'audio' ? 'min' : 'pages';
         list.append(element('div', `Book ${index + 1}: ${book.title || '(untitled)'}${book.author ? ` — ${book.author}` : ''} · ${book.format} · ${book.currentProgress}/${book.totalProgress} ${progressUnit} · rating ${book.currentRating}/5 · ${book.likeCount} likes${book.feelingLikeCount ? ` · ${book.feelingLikeCount} feeling likes` : ''}${book.hasImage ? ' · cover image stored' : ''}${book.feeling ? ` · feeling: ${book.feeling}` : ''}`));
       }
+        if (reader.recommendations.length) {
+          list.append(element('div', `Book Recommendations (${reader.recommendations.length})`));
+          for (const [index, book] of reader.recommendations.entries()) {
+            list.append(element('div', `Recommendation ${index + 1}: ${book.title || '(untitled)'}${book.author ? ` — ${book.author}` : ''}${book.length ? ` · ${book.length} pages` : ''} · ${book.rating}/5 · ${book.format}${book.hasImage ? ' · cover image stored' : ''}${book.bookReview ? ` · review: ${book.bookReview}` : ''}`));
+          }
+        }
       if (reader.aboutMeBio) list.append(element('div', `About me: ${reader.aboutMeBio}`));
       if (reader.aboutMeLink) list.append(element('div', `Link: ${reader.aboutMeLink}`));
       if (reader.booksRead != null || reader.readingGoal != null) list.append(element('div', `Yearly reading: ${reader.booksRead ?? '—'} / ${reader.readingGoal ?? '—'}`));

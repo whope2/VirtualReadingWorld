@@ -2372,6 +2372,45 @@ header .app-tagline {
   background: rgba(15, 25, 35, 0.15);
 }
 
+.celebration-message {
+  position: fixed;
+  top: 16%;
+  left: 50%;
+  z-index: 10002;
+  width: max-content;
+  max-width: min(90vw, 680px);
+  padding: 14px 22px;
+  transform: translateX(-50%);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  border-radius: 12px;
+  background: rgba(23, 50, 74, 0.92);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.3);
+  color: #ffffff;
+  font-size: 1.6rem;
+  font-weight: 800;
+  line-height: 1.25;
+  text-align: center;
+  text-wrap: balance;
+  pointer-events: none;
+  animation: celebration-message-enter 450ms ease-out both;
+}
+
+@keyframes celebration-message-enter {
+  from { opacity: 0; translate: 0 -12px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .celebration-message { animation: none; }
+}
+
+@media (max-width: 480px) {
+  .celebration-message {
+    font-size: 1.15rem;
+    padding: 11px 14px;
+  }
+}
+
 .progress-percent {
   display: inline-block;
   margin-left: 8px;

@@ -242,6 +242,10 @@ app.get('/api/admin/diagnostics', async (req, res) => {
         totalPageCount: profile.totalPageCount,
         progressMode: profile.progressMode,
         books: profile.books.map(({ imageData, ...book }) => ({ ...book, hasImage: Boolean(imageData) })),
+        recommendations: profile.recommendations.map(({ imageData, ...recommendation }) => ({
+          ...recommendation,
+          hasImage: Boolean(imageData),
+        })),
         aboutMeBio: profile.aboutMeBio,
         aboutMeLink: profile.aboutMeLink,
         booksRead: profile.booksRead,

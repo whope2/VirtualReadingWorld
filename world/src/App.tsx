@@ -324,6 +324,20 @@ function formatLocalAnnouncementDate(): string {
   }).format(new Date());
 }
 
+function welcomeMessageForDate(username: string, date = new Date()): string {
+  const month = date.getMonth();
+  const day = date.getDate();
+  if (month === 11 && day === 24) return 'Happy Christmas Eve, Readers!';
+  if (month === 11 && day === 25) return 'Merry Christmas, Readers!';
+  if (month === 11 && day === 31) return 'Happy New Year\'s Eve, Readers!';
+  if (month === 0 && day === 1) return 'Happy New Year, Readers!';
+  if (month === 1 && day === 14) return 'Happy Valentine\'s Day, Readers!';
+  if (month === 6 && day === 4) return 'Happy Independence Day, Readers!';
+  if (month === 9 && day === 31) return 'Happy Halloween, Readers!';
+  if (month === 10 && date.getDay() === 4 && Math.ceil(day / 7) === 4) return 'Happy Thanksgiving, Readers!';
+  return `Welcome, ${username}!`;
+}
+
 function apiUrl(path: string) {
   if (typeof window === 'undefined') {
     return path;
@@ -970,6 +984,7 @@ function App() {
   const [aboutMePopupUsername, setAboutMePopupUsername] = useState<string | null>(null);
   const [recommendationPopupIndex, setRecommendationPopupIndex] = useState(0);
   const [announcementMessage, setAnnouncementMessage] = useState('');
+  const [celebrationMessage, setCelebrationMessage] = useState('');
   const [otherReaders, setOtherReaders] = useState<SceneReader[]>([]);
   const [activeReaderLimit, setActiveReaderLimit] = useState(10);
   const [observerCount, setObserverCount] = useState(0);
@@ -1824,6 +1839,7 @@ function App() {
           const normalizedY = normalizeIncomingPosition(data.positionY);
           setAvatarPosition(toRenderedPosition(normalizedX, normalizedY, sceneRef.current?.clientWidth ?? 640, sceneRef.current?.clientHeight ?? 520));
         }
+        startCelebration(welcomeMessageForDate(name));
         return { joined: true };
       })
       .catch((error) => {
@@ -2772,20 +2788,18 @@ function App() {
     parseDraftProgress(editingBook.totalProgress, editingBookMode),
   );
   const editingTotal = parseDraftProgress(editingBook.totalProgress, editingBookMode);
-  const finishBook = () => {
-    const total = editingTotal;
-    if (total === null || total <= 0) return;
-    setProfileForm((current) => ({
-      ...current,
-      books: current.books.map((book, index) => index === safeEditingBookIndex
-        ? { ...book, currentProgress: formatProgressInput(total, editingBookMode) }
-        : book),
-    }));
+  function startCelebration(message = '') {
     celebrationTimersRef.current.forEach((timer) => window.clearTimeout(timer));
     celebrationTimersRef.current = [];
     fireworksCleanupRef.current?.();
     fireworksCleanupRef.current = null;
     const version = ++celebrationVersionRef.current;
+    setCelebrationMessage(message);
+    if (message) {
+      celebrationTimersRef.current.push(window.setTimeout(() => {
+        if (version === celebrationVersionRef.current) setCelebrationMessage('');
+      }, 5000));
+    }
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     void import('fireworks-js').then(({ Fireworks }) => {
       if (version !== celebrationVersionRef.current) return;
@@ -2853,6 +2867,17 @@ function App() {
         celebrationTimersRef.current.push(timer);
       }
     }).catch(() => undefined);
+  }
+  const finishBook = () => {
+    const total = editingTotal;
+    if (total === null || total <= 0) return;
+    setProfileForm((current) => ({
+      ...current,
+      books: current.books.map((book, index) => index === safeEditingBookIndex
+        ? { ...book, currentProgress: formatProgressInput(total, editingBookMode) }
+        : book),
+    }));
+    startCelebration();
   };
   const currentBookSlotLabels = BOOK_SLOT_OPTIONS.map((slot) => {
     if (slot.index === BETWEEN_BOOKS_INDEX) {
@@ -4111,6 +4136,7 @@ function App() {
 
   return (
     <div className="app-shell">
+      {celebrationMessage && <div className="celebration-message" role="status">{celebrationMessage}</div>}
       <header>
         <h1>Virtual Reading World</h1>
         <p className="app-tagline">Choose your spot, update your status, and read.</p>

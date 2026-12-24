@@ -2,6 +2,11 @@
 
 This project uses Semantic Versioning. Update `VERSION` and add an entry here before each cloud release.
 
+## 0.1.29 - 2026-12-24
+
+- Show saved book recommendations in private admin diagnostics and search recommendation details.
+- Celebrate reader entry and return with fireworks, confetti, and holiday-aware greetings.
+
 ## 0.1.28 - 2026-12-23
 
 - Added persistent book recommendations with page length, review, rating, and cover details, including copying information from current books.

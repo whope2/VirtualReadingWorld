@@ -104,6 +104,28 @@ process.env.DB_TYPE = 'sqlite';
     assert.ok(diagnosticReader);
     assert.equal(diagnosticReader.backgroundScene, 'cafe');
     assert.ok(diagnostics.data.forumPosts.some((entry) => entry.text === 'Cache test'));
+    const savedRecommendations = await request('/profile/feeling-test', 'PUT', {
+      recommendations: [{
+        title: 'Recommended Test Book',
+        author: 'Recommendation Author',
+        imageData: 'data:image/png;base64,dGVzdA==',
+        length: '240',
+        bookReview: 'A thoughtful recommendation.',
+        rating: 4.5,
+        format: 'ebook',
+      }],
+    });
+    assert.equal(savedRecommendations.status, 200);
+    const recommendationReader = (await request('/admin/diagnostics')).data.readers.find((entry) => entry.username === 'feeling-test');
+    assert.deepEqual(recommendationReader.recommendations, [{
+      title: 'Recommended Test Book',
+      author: 'Recommendation Author',
+      length: '240',
+      bookReview: 'A thoughtful recommendation.',
+      rating: 4.5,
+      format: 'ebook',
+      hasImage: true,
+    }]);
     const bulletinRead = await request('/bulletin/read', 'POST', {
       username: 'feeling-test',
       createdAt: 1795916778444,
