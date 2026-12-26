@@ -147,7 +147,7 @@ function formatLocalAnnouncementDate() {
         day: 'numeric',
     }).format(new Date());
 }
-function welcomeMessageForDate(username, date = new Date()) {
+function holidayMessageForDate(date = new Date()) {
     const month = date.getMonth();
     const day = date.getDate();
     if (month === 11 && day === 24)
@@ -160,13 +160,28 @@ function welcomeMessageForDate(username, date = new Date()) {
         return 'Happy New Year, Readers!';
     if (month === 1 && day === 14)
         return 'Happy Valentine\'s Day, Readers!';
+    if (month === 2 && day === 2)
+        return 'Happy Read Across America Day, Readers!';
+    if (month === 2 && day === 25)
+        return 'Happy Tolkien Reading Day, Readers!';
+    if (month === 3 && day === 2)
+        return 'Happy International Children\'s Book Day, Readers!';
+    if (month === 3 && day === 23)
+        return 'Happy World Book and Copyright Day, Readers!';
     if (month === 6 && day === 4)
         return 'Happy Independence Day, Readers!';
+    if (month === 7 && day === 9)
+        return 'Happy National Book Lovers Day, Readers!';
+    if (month === 8 && day === 6)
+        return 'Happy National Read a Book Day, Readers!';
     if (month === 9 && day === 31)
         return 'Happy Halloween, Readers!';
     if (month === 10 && date.getDay() === 4 && Math.ceil(day / 7) === 4)
         return 'Happy Thanksgiving, Readers!';
-    return `Welcome, ${username}!`;
+    return null;
+}
+function welcomeMessageForDate(username, date = new Date()) {
+    return holidayMessageForDate(date) ?? `Welcome, ${username}!`;
 }
 function apiUrl(path) {
     if (typeof window === 'undefined') {
@@ -711,6 +726,7 @@ function App() {
         readingGoal: '',
     });
     const [recommendationSourceBookIndex, setRecommendationSourceBookIndex] = useState(0);
+    const selectedRecommendationItemRef = useRef(null);
     const [error, setError] = useState('');
     const [loading, setLoading] = useState(false);
     const [avatarPosition, setAvatarPosition] = useState(DEFAULT_POSITION);
@@ -1142,6 +1158,9 @@ function App() {
             readingGoal: profile.readingGoal == null ? '' : String(profile.readingGoal),
         }));
     }, [profile?.username]);
+    useLayoutEffect(() => {
+        selectedRecommendationItemRef.current?.scrollIntoView({ block: 'nearest' });
+    }, [profileForm.editingRecommendationIndex, profileForm.recommendations.length]);
     useEffect(() => {
         if (!profile || profile.isObserver) {
             return;
@@ -1494,7 +1513,9 @@ function App() {
                 const normalizedY = normalizeIncomingPosition(data.positionY);
                 setAvatarPosition(toRenderedPosition(normalizedX, normalizedY, sceneRef.current?.clientWidth ?? 640, sceneRef.current?.clientHeight ?? 520));
             }
-            startCelebration(welcomeMessageForDate(name));
+            const celebrationDate = new Date();
+            const holidayMessage = holidayMessageForDate(celebrationDate);
+            startCelebration(holidayMessage ?? welcomeMessageForDate(name, celebrationDate), Boolean(holidayMessage));
             return { joined: true };
         })
             .catch((error) => {
@@ -1904,8 +1925,10 @@ function App() {
                 payload.progressMode = 'pages';
             }
         }
+        const recommendationsToSave = normalizeIncomingRecommendations(currentProfileForm.recommendations)
+            .filter((recommendation) => recommendation.title.trim());
         if (shouldSendRecommendations) {
-            payload.recommendations = normalizeIncomingRecommendations(currentProfileForm.recommendations);
+            payload.recommendations = recommendationsToSave;
         }
         if (shouldSendStatus) {
             payload.status = nextStatus;
@@ -1973,7 +1996,8 @@ function App() {
             }
             const savedScene = data?.backgroundScene || currentProfileForm.backgroundScene || currentProfile.backgroundScene || 'ocean-beach';
             const normalizedIncoming = normalizeIncomingBooks(data);
-            const normalizedRecommendations = normalizeIncomingRecommendations(data?.recommendations ?? currentProfile.recommendations);
+            const recommendationFallback = shouldSendRecommendations ? recommendationsToSave : currentProfile.recommendations;
+            const normalizedRecommendations = normalizeIncomingRecommendations(data?.recommendations ?? recommendationFallback);
             const savedBook = normalizedIncoming.books[normalizedIncoming.currentBookIndex] ?? normalizedIncoming.books[0];
             const persistedAvatarImageData = typeof data?.avatarImageData === 'string'
                 ? data.avatarImageData
@@ -2116,9 +2140,21 @@ function App() {
             : { title: '', author: '', imageData: '', length: '', bookReview: '', rating: 0 };
         setProfileForm((current) => ({
             ...current,
-            recommendations: [...current.recommendations, nextRecommendation],
-            editingRecommendationIndex: current.recommendations.length,
+            recommendations: [nextRecommendation, ...current.recommendations],
+            editingRecommendationIndex: 0,
         }));
+    };
+    const moveRecommendation = (direction) => {
+        setProfileForm((current) => {
+            const sourceIndex = Math.max(0, Math.min(current.editingRecommendationIndex, current.recommendations.length - 1));
+            const targetIndex = sourceIndex + direction;
+            if (targetIndex < 0 || targetIndex >= current.recommendations.length) {
+                return current;
+            }
+            const recommendations = [...current.recommendations];
+            [recommendations[sourceIndex], recommendations[targetIndex]] = [recommendations[targetIndex], recommendations[sourceIndex]];
+            return { ...current, recommendations, editingRecommendationIndex: targetIndex };
+        });
     };
     const deleteRecommendation = () => {
         setProfileForm((current) => {
@@ -2380,7 +2416,8 @@ function App() {
     const editingBookMode = progressModeForFormat(editingBook?.format ?? 'physical');
     const editingProgressPercent = formatProgressPercent(parseDraftProgress(editingBook.currentProgress, editingBookMode), parseDraftProgress(editingBook.totalProgress, editingBookMode));
     const editingTotal = parseDraftProgress(editingBook.totalProgress, editingBookMode);
-    function startCelebration(message = '') {
+    function startCelebration(message = '', isLongCelebration = false) {
+        const celebrationDuration = isLongCelebration ? 5000 : 1600;
         celebrationTimersRef.current.forEach((timer) => window.clearTimeout(timer));
         celebrationTimersRef.current = [];
         fireworksCleanupRef.current?.();
@@ -2391,7 +2428,7 @@ function App() {
             celebrationTimersRef.current.push(window.setTimeout(() => {
                 if (version === celebrationVersionRef.current)
                     setCelebrationMessage('');
-            }, 5000));
+            }, celebrationDuration));
         }
         if (window.matchMedia('(prefers-reduced-motion: reduce)').matches)
             return;
@@ -2420,7 +2457,7 @@ function App() {
                 };
                 fireworksCleanupRef.current = cleanup;
                 fireworks.start();
-                celebrationTimersRef.current.push(window.setTimeout(cleanup, 5000));
+                celebrationTimersRef.current.push(window.setTimeout(cleanup, celebrationDuration));
             }
             catch {
                 layer.remove();
@@ -2430,14 +2467,15 @@ function App() {
             if (version !== celebrationVersionRef.current)
                 return;
             const colors = ['#f4b740', '#e86a5a', '#64bfa9', '#77a9db', '#fff4cd'];
-            [0, 350, 800, 1250, 1700, 2200, 2750, 3300].forEach((delay, index) => {
+            const burstDelays = isLongCelebration ? [0, 350, 800, 1250, 1700, 2200, 2750, 3300] : [0, 350];
+            burstDelays.forEach((delay, index) => {
                 const timer = window.setTimeout(() => {
                     void confetti({
-                        particleCount: 70,
+                        particleCount: isLongCelebration ? 70 : 36,
                         spread: 360,
                         startVelocity: 32,
                         gravity: 0.8,
-                        ticks: 110,
+                        ticks: isLongCelebration ? 110 : 75,
                         origin: { x: [0.2, 0.8, 0.5, 0.28, 0.72, 0.4, 0.65, 0.5][index], y: [0.32, 0.25, 0.18, 0.42][index % 4] },
                         colors,
                         disableForReducedMotion: true,
@@ -2446,7 +2484,7 @@ function App() {
                 }, delay);
                 celebrationTimersRef.current.push(timer);
             });
-            for (let delay = 0; delay <= 3600; delay += 180) {
+            for (let delay = 0; isLongCelebration && delay <= 3600; delay += 180) {
                 const timer = window.setTimeout(() => {
                     void confetti({
                         particleCount: 10,
@@ -2476,7 +2514,7 @@ function App() {
                 ? { ...book, currentProgress: formatProgressInput(total, editingBookMode) }
                 : book),
         }));
-        startCelebration();
+        startCelebration('', true);
     };
     const currentBookSlotLabels = BOOK_SLOT_OPTIONS.map((slot) => {
         if (slot.index === BETWEEN_BOOKS_INDEX) {
@@ -3134,7 +3172,10 @@ function App() {
         const aboutMeLink = safeExternalUrl(reader.aboutMeLink);
         const hasReadingStatus = reader.booksRead != null || reader.readingGoal != null;
         const readingProgress = readingGoalProgress(reader.booksRead, reader.readingGoal);
-        const recommendations = normalizeIncomingRecommendations(reader.recommendations);
+        const storedRecommendations = normalizeIncomingRecommendations(reader.recommendations);
+        const recommendations = storedRecommendations
+            .map((recommendation, index) => ({ ...recommendation, listIndex: index + 1 }))
+            .filter((recommendation) => recommendation.title.trim());
         const hasRecommendations = recommendations.length > 0;
         const safeRecommendationPopupIndex = Math.max(0, Math.min(recommendationPopupIndex, recommendations.length - 1));
         const recommendationForPopup = recommendations[safeRecommendationPopupIndex];
@@ -3161,7 +3202,7 @@ function App() {
                                         setAboutMePopupUsername(closing ? null : reader.username);
                                     }, children: isAboutMeOpen ? 'Book info' : 'About me' })), !profile.isObserver && reader.username !== profile.username && (_jsx("button", { type: "button", className: "tooltip-chat-button", onClick: (event) => startChatAbout(event, reader, betweenBooksActive ? '' : currentBookDetails?.title ?? ''), children: "\uD83D\uDCAC Chat" }))] }), hasAboutMe && isAboutMeOpen && (_jsxs("div", { className: "about-me-popup", role: "dialog", "aria-label": `${reader.username}'s About me`, children: [_jsxs("div", { className: "about-me-popup-header", children: [_jsxs("strong", { children: ["About ", reader.username] }), _jsx("button", { type: "button", className: "about-me-popup-close", "aria-label": "Close About me", onClick: () => {
                                                 setAboutMePopupUsername(null);
-                                            }, children: "\u00D7" })] }), reader.aboutMeBio?.trim() && _jsx("p", { children: reader.aboutMeBio }), aboutMeLink && _jsx("a", { href: aboutMeLink, target: "_blank", rel: "noopener noreferrer", children: aboutMeLink }), hasReadingStatus && _jsxs("p", { className: "about-me-reading-status", children: [reader.booksRead ?? '-', " / ", reader.readingGoal ?? '-', " books read"] }), readingProgress !== null && (_jsxs("div", { className: "reading-goal-progress reading-goal-progress-tooltip", role: "progressbar", "aria-label": "Reading goal progress", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": readingProgress, children: [_jsx("span", { className: "reading-goal-progress-fill", style: { width: `${readingProgress}%` } }), _jsxs("span", { className: "reading-goal-progress-label", children: [readingProgress, "%"] })] })), hasRecommendations && (_jsxs("div", { className: "reader-recommendations", children: [_jsxs("strong", { className: "reader-recommendations-heading", children: ["Book Recs (", recommendations.length, ")"] }), recommendationForPopup && (_jsxs("div", { className: "reader-recommendations-viewer", role: "region", "aria-label": `${reader.username}'s book recommendations`, children: [_jsxs("div", { className: "reader-recommendations-navigation", children: [_jsx("button", { type: "button", className: "tooltip-book-nav-button", "aria-label": "Previous recommendation", title: "Previous recommendation", onClick: () => setRecommendationPopupIndex((index) => (index - 1 + recommendations.length) % recommendations.length), children: "\u2039" }), _jsxs("span", { "aria-live": "polite", children: [safeRecommendationPopupIndex + 1, " / ", recommendations.length] }), _jsx("button", { type: "button", className: "tooltip-book-nav-button", "aria-label": "Next recommendation", title: "Next recommendation", onClick: () => setRecommendationPopupIndex((index) => (index + 1) % recommendations.length), children: "\u203A" })] }), recommendationForPopup.imageData && _jsx("img", { className: "reader-recommendation-cover", src: recommendationForPopup.imageData, alt: `Cover of ${recommendationForPopup.title || 'recommended book'}` }), _jsx("strong", { className: "reader-recommendation-title", children: recommendationForPopup.title || 'Untitled book' }), recommendationForPopup.author && _jsx("span", { className: "reader-recommendation-author", children: recommendationForPopup.author }), recommendationForPopup.length && _jsxs("span", { className: "reader-recommendation-length", children: [recommendationForPopup.length, " pages"] }), recommendationForPopup.rating > 0 && _jsx("div", { className: "reader-recommendation-rating", children: renderRatingStars(recommendationForPopup.rating) }), recommendationForPopup.bookReview.trim() && _jsx("p", { className: "reader-recommendation-review", children: recommendationForPopup.bookReview })] }))] }))] }))] }))] }));
+                                            }, children: "\u00D7" })] }), reader.aboutMeBio?.trim() && _jsx("p", { children: reader.aboutMeBio }), aboutMeLink && _jsx("a", { href: aboutMeLink, target: "_blank", rel: "noopener noreferrer", children: aboutMeLink }), hasReadingStatus && _jsxs("p", { className: "about-me-reading-status", children: [reader.booksRead ?? '-', " / ", reader.readingGoal ?? '-', " books read"] }), readingProgress !== null && (_jsxs("div", { className: "reading-goal-progress reading-goal-progress-tooltip", role: "progressbar", "aria-label": "Reading goal progress", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": readingProgress, children: [_jsx("span", { className: "reading-goal-progress-fill", style: { width: `${readingProgress}%` } }), _jsxs("span", { className: "reading-goal-progress-label", children: [readingProgress, "%"] })] })), hasRecommendations && (_jsxs("div", { className: "reader-recommendations", children: [_jsxs("strong", { className: "reader-recommendations-heading", children: ["Book Recs (", recommendations.length, ")"] }), recommendationForPopup && (_jsxs("div", { className: "reader-recommendations-viewer", role: "region", "aria-label": `${reader.username}'s book recommendations`, children: [_jsxs("div", { className: "reader-recommendations-navigation", children: [_jsx("button", { type: "button", className: "tooltip-book-nav-button", "aria-label": "Previous recommendation", title: "Previous recommendation", onClick: () => setRecommendationPopupIndex((index) => (index - 1 + recommendations.length) % recommendations.length), children: "\u2039" }), _jsxs("span", { "aria-live": "polite", children: [recommendationForPopup.listIndex, " / ", storedRecommendations.length] }), _jsx("button", { type: "button", className: "tooltip-book-nav-button", "aria-label": "Next recommendation", title: "Next recommendation", onClick: () => setRecommendationPopupIndex((index) => (index + 1) % recommendations.length), children: "\u203A" })] }), recommendationForPopup.imageData && _jsx("img", { className: "reader-recommendation-cover", src: recommendationForPopup.imageData, alt: `Cover of ${recommendationForPopup.title || 'recommended book'}` }), _jsx("strong", { className: "reader-recommendation-title", children: recommendationForPopup.title || 'Untitled book' }), recommendationForPopup.author && _jsx("span", { className: "reader-recommendation-author", children: recommendationForPopup.author }), recommendationForPopup.length && _jsxs("span", { className: "reader-recommendation-length", children: [recommendationForPopup.length, " pages"] }), recommendationForPopup.rating > 0 && _jsx("div", { className: "reader-recommendation-rating", children: renderRatingStars(recommendationForPopup.rating) }), recommendationForPopup.bookReview.trim() && _jsx("p", { className: "reader-recommendation-review", children: recommendationForPopup.bookReview })] }))] }))] }))] }))] }));
     };
     const handleAvatarUpload = async (event) => {
         const file = event.target.files?.[0];
@@ -3658,13 +3699,7 @@ function App() {
                                                     }, disabled: loading, children: loading ? 'Updating…' : 'Update' }) })] }), _jsx("button", { type: "submit", className: "profile-save-button", disabled: loading, children: loading ? 'Saving…' : 'Update profile' })] })) : null, !isProfileCollapsed && profile.isObserver && (_jsx("div", { children: "When space opens up in the active reader list, you can leave and rejoin as an active reader." }))] }), !profile.isObserver && (_jsxs("section", { className: `bulletin-board recommendations-board ${isRecommendationsCollapsed ? 'bulletin-board-collapsed' : ''}`, "aria-label": "Book recommendations", children: [_jsxs("div", { className: "bulletin-board-header", children: [_jsxs("div", { className: "bulletin-board-header-main", children: [_jsx("h3", { children: "Book Recommendations" }), _jsx("p", { children: "Books you have finished and would recommend." })] }), _jsx("div", { className: "recommendation-header-actions", children: _jsx("button", { type: "button", className: "profile-collapse-button", onClick: () => setIsRecommendationsCollapsed((current) => !current), "aria-expanded": !isRecommendationsCollapsed, "aria-controls": "recommendations-board-body", "aria-label": isRecommendationsCollapsed ? 'Expand book recommendations' : 'Minimize book recommendations', title: isRecommendationsCollapsed ? 'Expand book recommendations' : 'Minimize book recommendations', children: isRecommendationsCollapsed ? '▢' : '—' }) })] }), !isRecommendationsCollapsed && (_jsxs("div", { id: "recommendations-board-body", className: "bulletin-board-body recommendation-board-body", children: [_jsxs("div", { className: "recommendation-copy-row", children: [_jsx("span", { className: "recommendation-copy-label", children: "Copy from current books" }), _jsx("select", { className: "recommendation-source-select", "aria-label": "Choose a current book to copy", value: activeRecommendationSourceBookIndex, onChange: (event) => setRecommendationSourceBookIndex(Number(event.target.value)), children: recommendationSourceBookOptions.map((slot) => {
                                                     const title = profileForm.books[slot.index]?.title.trim();
                                                     return _jsx("option", { value: slot.index, children: title }, `recommendation-source-${slot.index}`);
-                                                }) }), _jsx("button", { type: "button", className: "recommendation-copy-icon-button", onClick: () => addRecommendation(true, activeRecommendationSourceBookIndex), disabled: recommendationSourceBookOptions.length === 0, "aria-label": "Copy selected current book to recommendations", title: "Copy selected current book to recommendations", children: _jsx("span", { "aria-hidden": "true", children: "\u29C9" }) })] }), _jsxs("div", { className: "recommendation-toolbar", children: [profileForm.recommendations.length > 0 && (_jsxs("div", { className: "recommendation-navigation", "aria-label": "Recommendation navigation", children: [_jsx("button", { type: "button", className: "profile-collapse-button recommendation-nav-button", "aria-label": "Previous recommendation", title: "Previous recommendation", onClick: () => setProfileForm((current) => ({
-                                                            ...current,
-                                                            editingRecommendationIndex: (safeRecommendationIndex - 1 + current.recommendations.length) % current.recommendations.length,
-                                                        })), children: "\u2039" }), _jsx("select", { className: "recommendation-select", "aria-label": "Select recommendation", value: safeRecommendationIndex, onChange: (event) => setProfileForm((current) => ({ ...current, editingRecommendationIndex: Number(event.target.value) })), children: profileForm.recommendations.map((book, index) => (_jsxs("option", { value: index, children: [index + 1, ". ", book.title.trim() || `Book ${index + 1}`] }, `recommendation-${index}`))) }), _jsxs("span", { className: "recommendation-position", "aria-live": "polite", children: [safeRecommendationIndex + 1, " / ", profileForm.recommendations.length] }), _jsx("button", { type: "button", className: "profile-collapse-button recommendation-nav-button", "aria-label": "Next recommendation", title: "Next recommendation", onClick: () => setProfileForm((current) => ({
-                                                            ...current,
-                                                            editingRecommendationIndex: (safeRecommendationIndex + 1) % current.recommendations.length,
-                                                        })), children: "\u203A" })] })), _jsxs("div", { className: "recommendation-editor-actions", children: [_jsx("button", { type: "button", className: "profile-collapse-button recommendation-add-button", "aria-label": "Add recommendation", title: "Add recommendation", onClick: () => addRecommendation(false), children: "+" }), _jsx("button", { type: "button", className: "bulletin-delete-button recommendation-delete-button", onClick: deleteRecommendation, disabled: profileForm.recommendations.length === 0, "aria-label": "Delete recommendation", title: "Delete recommendation", children: _jsx("span", { "aria-hidden": "true", children: "\uD83D\uDDD1\uFE0F" }) })] })] }), profileForm.recommendations.length === 0 ? (_jsx("p", { className: "recommendation-empty", children: "No recommendations yet." })) : (_jsxs("div", { className: "book-editor-box recommendation-editor-box", children: [_jsxs("div", { className: "book-editor-title", children: ["Recommendation ", safeRecommendationIndex + 1, " of ", profileForm.recommendations.length] }), _jsxs("div", { className: "profile-field", children: [_jsx("label", { htmlFor: "recommendationTitle", children: "Book title" }), _jsx("input", { id: "recommendationTitle", maxLength: 200, value: editingRecommendation.title, onChange: (event) => {
+                                                }) }), _jsx("button", { type: "button", className: "recommendation-copy-icon-button", onClick: () => addRecommendation(true, activeRecommendationSourceBookIndex), disabled: recommendationSourceBookOptions.length === 0, "aria-label": "Copy selected current book to recommendations", title: "Copy selected current book to recommendations", children: _jsx("span", { "aria-hidden": "true", children: "\u29C9" }) })] }), _jsxs("div", { className: "recommendation-toolbar", children: [profileForm.recommendations.length > 0 && (_jsxs("div", { className: "recommendation-order-heading", children: ["Recommended book list (", profileForm.recommendations.length, ")"] })), _jsxs("div", { className: "recommendation-editor-actions", children: [profileForm.recommendations.length > 0 && (_jsxs("div", { className: "recommendation-order-actions", "aria-label": "Change recommendation order", children: [_jsx("button", { type: "button", className: "profile-collapse-button recommendation-nav-button", "aria-label": "Move recommendation up", title: "Move recommendation up", disabled: safeRecommendationIndex === 0, onClick: () => moveRecommendation(-1), children: "\u2191" }), _jsx("button", { type: "button", className: "profile-collapse-button recommendation-nav-button", "aria-label": "Move recommendation down", title: "Move recommendation down", disabled: safeRecommendationIndex === profileForm.recommendations.length - 1, onClick: () => moveRecommendation(1), children: "\u2193" })] })), _jsx("button", { type: "button", className: "profile-collapse-button recommendation-add-button", "aria-label": "Add recommendation", title: "Add recommendation", onClick: () => addRecommendation(false), children: "+" }), _jsx("button", { type: "button", className: "bulletin-delete-button recommendation-delete-button", onClick: deleteRecommendation, disabled: profileForm.recommendations.length === 0, "aria-label": "Delete recommendation", title: "Delete recommendation", children: _jsx("span", { "aria-hidden": "true", children: "\uD83D\uDDD1\uFE0F" }) })] })] }), profileForm.recommendations.length > 0 && (_jsx("div", { className: "recommendation-order", children: _jsx("ol", { className: "recommendation-order-list", "aria-label": "Recommendation order", children: profileForm.recommendations.map((book, index) => (_jsx("li", { ref: index === safeRecommendationIndex ? selectedRecommendationItemRef : undefined, className: index === safeRecommendationIndex ? 'recommendation-order-selected' : undefined, children: _jsx("button", { type: "button", className: "recommendation-order-item", "aria-pressed": index === safeRecommendationIndex, onClick: () => setProfileForm((current) => ({ ...current, editingRecommendationIndex: index })), children: book.title.trim() || 'Untitled recommendation' }) }, `recommendation-order-${index}`))) }) })), profileForm.recommendations.length === 0 ? (_jsx("p", { className: "recommendation-empty", children: "No recommendations yet." })) : (_jsxs("div", { className: "book-editor-box recommendation-editor-box", children: [_jsx("div", { className: "book-editor-title", children: "Edit recommendation" }), _jsxs("div", { className: "profile-field", children: [_jsx("label", { htmlFor: "recommendationTitle", children: "Book title" }), _jsx("input", { id: "recommendationTitle", maxLength: 200, value: editingRecommendation.title, onChange: (event) => {
                                                             const title = event.target.value;
                                                             setProfileForm((current) => ({ ...current, recommendations: current.recommendations.map((book, index) => index === safeRecommendationIndex ? { ...book, title } : book) }));
                                                         } })] }), _jsxs("div", { className: "profile-field", children: [_jsx("label", { htmlFor: "recommendationAuthor", children: "Author" }), _jsx("input", { id: "recommendationAuthor", maxLength: 120, value: editingRecommendation.author, onChange: (event) => {

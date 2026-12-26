@@ -1138,6 +1138,75 @@ async function removeLegacyRecommendationFormatsFromProfiles(): Promise<void> {
   }
 }
 
+function reverseStoredRecommendationOrder(value: unknown): string | null {
+  if (typeof value !== 'string' || !value.trim()) {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return null;
+  }
+  const data = parsed as Record<string, unknown>;
+  if (!Array.isArray(data.recommendations) || data.recommendations.length < 2) {
+    return null;
+  }
+  return JSON.stringify({ ...data, recommendations: [...data.recommendations].reverse() });
+}
+
+async function migrateRecommendationsToNewestFirst(): Promise<void> {
+  const migrationKey = 'recommendations_newest_first_v1';
+  if (databaseType === 'postgres') {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const setting = await client.query('SELECT value FROM app_settings WHERE key = $1 FOR UPDATE', [migrationKey]);
+      if (setting.rows[0]?.value === '1') {
+        await client.query('COMMIT');
+        return;
+      }
+      const profiles = await client.query('SELECT username, books_data FROM profiles');
+      for (const row of profiles.rows as Array<{ username: string; books_data: string }>) {
+        const reorderedData = reverseStoredRecommendationOrder(row.books_data);
+        if (reorderedData !== null) {
+          await client.query('UPDATE profiles SET books_data = $1 WHERE username = $2', [reorderedData, row.username]);
+        }
+      }
+      await client.query('INSERT INTO app_settings(key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [migrationKey, '1']);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+    return;
+  }
+
+  await execSql('BEGIN IMMEDIATE');
+  try {
+    const setting = await getSql<{ value?: string }>('SELECT value FROM app_settings WHERE key = ?', [migrationKey]);
+    if (setting?.value !== '1') {
+      const profiles = await allSql<{ username: string; books_data: string }>('SELECT username, books_data FROM profiles');
+      for (const row of profiles) {
+        const reorderedData = reverseStoredRecommendationOrder(row.books_data);
+        if (reorderedData !== null) {
+          await runSql('UPDATE profiles SET books_data = ? WHERE username = ?', [reorderedData, row.username]);
+        }
+      }
+      await runSql('INSERT OR REPLACE INTO app_settings(key, value) VALUES (?, ?)', [migrationKey, '1']);
+    }
+    await execSql('COMMIT');
+  } catch (error) {
+    await execSql('ROLLBACK');
+    throw error;
+  }
+}
+
 export async function ensureSchema() {
   if (databaseType === 'postgres') {
     await pool.query(`
@@ -1356,6 +1425,7 @@ export async function ensureSchema() {
       ON CONFLICT (key) DO NOTHING
     `, [String(DEFAULT_ACTIVE_READER_LIMIT)]);
     await removeLegacyRecommendationFormatsFromProfiles();
+    await migrateRecommendationsToNewestFirst();
     return;
   }
 
@@ -1549,6 +1619,7 @@ export async function ensureSchema() {
     VALUES (?, ?)
   `, ['active_reader_limit', String(DEFAULT_ACTIVE_READER_LIMIT)]);
   await removeLegacyRecommendationFormatsFromProfiles();
+  await migrateRecommendationsToNewestFirst();
 }
 
 export async function getActiveReaderLimit(): Promise<number> {

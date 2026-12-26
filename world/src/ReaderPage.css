@@ -191,6 +191,7 @@
 .reader-page-book-info,
 .reader-page-recommendation-info { min-width: 0; flex: 1; }
 .reader-page-format { color: var(--reader-accent); font-family: 'Avenir Next', 'Trebuchet MS', sans-serif; font-size: 0.69rem; font-weight: 800; text-transform: uppercase; }
+.reader-page-recommendation-index { display: block; margin-bottom: 4px; color: var(--reader-accent); font-family: 'Avenir Next', 'Trebuchet MS', sans-serif; font-size: 0.72rem; font-weight: 800; }
 .reader-page-book h3,
 .reader-page-recommendation h3 { margin: 7px 0 4px; font-size: 1.35rem; line-height: 1.15; overflow-wrap: anywhere; }
 .reader-page-author { margin: 0; color: var(--reader-muted); font-size: 0.95rem; }

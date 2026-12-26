@@ -367,9 +367,9 @@ header .app-tagline {
 }
 
 .recommendation-toolbar {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
   min-width: 0;
 }
@@ -382,39 +382,16 @@ header .app-tagline {
   min-width: 0;
 }
 
-.recommendation-navigation {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.recommendation-select {
-  flex: 1 1 auto;
-  width: 100%;
-  min-width: 0;
-  height: 36px;
-  margin: 0;
-  padding: 5px 8px;
-  border: 1px solid rgba(52, 76, 118, 0.18);
-  border-radius: 8px;
-  background: #ffffff;
-  color: #2a4a74;
-  font-size: 0.84rem;
-}
-
-.recommendation-position {
-  flex: 0 0 auto;
-  color: #60748f;
-  font-size: 0.76rem;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
 .recommendation-nav-button {
   flex: 0 0 30px;
   margin: 0;
   font-size: 1.15rem;
+}
+
+.recommendation-order-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .recommendation-nav-button:disabled {
@@ -422,10 +399,60 @@ header .app-tagline {
   cursor: not-allowed;
 }
 
-.recommendation-select option {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.recommendation-order-heading {
+  color: #4f6480;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.recommendation-order-list {
+  max-height: 192px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 6px 8px 6px 34px;
+  border: 1px solid rgba(52, 76, 118, 0.18);
+  border-radius: 6px;
+  background: #ffffff;
+  color: #60748f;
+}
+
+.recommendation-order-list li {
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+
+.recommendation-order-list li::marker {
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.recommendation-order-list .recommendation-order-selected {
+  background: #e8eef5;
+}
+
+.recommendation-order-item {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  margin: 0;
+  padding: 6px 7px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #2a4a74;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.recommendation-order-selected .recommendation-order-item {
+  color: #1e3553;
+  font-weight: 700;
+}
+
+.recommendation-order-item:focus-visible {
+  outline: 2px solid #557763;
+  outline-offset: 1px;
 }
 
 .recommendation-action-button {

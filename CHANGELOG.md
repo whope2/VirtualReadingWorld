@@ -2,6 +2,17 @@
 
 This project uses Semantic Versioning. Update `VERSION` and add an entry here before each cloud release.
 
+## 0.1.33 - 2026-12-26
+
+- Remove decorative quotation marks from reviews on personal pages.
+- Shorten regular welcome celebrations while keeping full celebrations for finished books and holidays.
+- Add book and reading observances to the holiday celebration list.
+
+## 0.1.32 - 2026-12-25
+
+- Keep recommendation order consistent across the editor, tooltip, and public reader pages, with visible ordering controls.
+- Remove recommendations without a title when saving so empty drafts are not persisted or displayed.
+
 ## 0.1.31 - 2026-12-24
 
 - Center the public reader identity on mobile and replace yearly goal bars with a circular progress indicator.

@@ -102,7 +102,9 @@ export default function ReaderPage({ username }: { username: string }) {
   }
 
   const currentBooks = profile.books.filter((book) => book.title.trim() || book.author.trim());
-  const recommendations = profile.recommendations.filter((book) => book.title.trim() || book.author.trim());
+  const recommendations = profile.recommendations
+    .map((book, index) => ({ ...book, listIndex: index + 1 }))
+    .filter((book) => book.title.trim());
   const aboutLink = safeExternalUrl(profile.aboutMeLink);
   const avatarSrc = profile.avatarImageData.startsWith('data:image/') ? profile.avatarImageData : '';
   const yearlyGoal = Number(profile.readingGoal);
@@ -206,12 +208,13 @@ export default function ReaderPage({ username }: { username: string }) {
               <article className={`reader-page-recommendation${book.imageData ? '' : ' reader-page-recommendation-no-cover'}`} key={`${book.title}-${index}`}>
                 <BookCover src={book.imageData} title={book.title || 'Untitled'} />
                 <div className="reader-page-recommendation-info">
+                  <span className="reader-page-recommendation-index">{book.listIndex}.</span>
                   {book.length && <span className="reader-page-format">{book.length} pages</span>}
                   <h3>{book.title || 'Untitled'}</h3>
                   {book.author && <p className="reader-page-author">{book.author}</p>}
                   {book.rating > 0 && <p className="reader-page-recommendation-rating" aria-label={`Rating ${book.rating} out of 5`}>{'★'.repeat(Math.floor(book.rating))}{book.rating % 1 ? '½' : ''}<span> {book.rating} / 5</span></p>}
                 </div>
-                {book.bookReview && <p className="reader-page-review">“{book.bookReview}”</p>}
+                {book.bookReview && <p className="reader-page-review">{book.bookReview}</p>}
               </article>
             ))}
           </div>
