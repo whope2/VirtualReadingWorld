@@ -130,6 +130,7 @@ function normalizeTbrBooks(value: unknown, fallback: ProfileTbrBook[]): ProfileT
       title: typeof source.title === 'string' ? source.title.slice(0, 200) : '',
       author: typeof source.author === 'string' ? source.author.slice(0, 120) : '',
       imageData: typeof source.imageData === 'string' ? source.imageData : '',
+      length: normalizeRecommendationLength(source.length),
       reason: typeof source.reason === 'string' ? source.reason.replace(/[\r\n]+/g, ' ').slice(0, 160) : '',
     };
   });
@@ -500,7 +501,7 @@ app.get('/api/public-profile/:username', async (req, res) => {
       recommendations: profile.recommendations.map(({ title, author, imageData, length, bookReview, rating }) => ({
         title, author, imageData, length, bookReview, rating,
       })),
-      tbrBooks: profile.tbrBooks.map(({ title, author, imageData, reason }) => ({ title, author, imageData, reason })),
+      tbrBooks: profile.tbrBooks.map(({ title, author, imageData, length, reason }) => ({ title, author, imageData, length, reason })),
     });
   } catch (error) {
     console.error('GET /api/public-profile error', error);
@@ -553,7 +554,7 @@ app.put('/api/profile/:username', async (req, res) => {
     const parsedAvatarIcon = typeof avatarIcon === 'string' && avatarIcon.trim() ? avatarIcon : profile.avatarIcon;
     const parsedAvatarImageData = typeof avatarImageData === 'string' ? avatarImageData : profile.avatarImageData || '';
     const parsedBackgroundScene = typeof backgroundScene === 'string' && backgroundScene.trim()
-      ? (['sunrise', 'ocean-beach', 'lush-forest', 'mountain-range', 'lake', 'library', 'rain', 'holiday', 'cafe'].includes(backgroundScene) ? backgroundScene : profile.backgroundScene)
+      ? (['sunrise', 'night', 'ocean-beach', 'lush-forest', 'mountain-range', 'lake', 'library', 'rain', 'holiday', 'cafe'].includes(backgroundScene) ? backgroundScene : profile.backgroundScene)
       : profile.backgroundScene;
     const parsedProgressMode = progressMode === 'audio' || progressMode === 'pages'
       ? progressMode

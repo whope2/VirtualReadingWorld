@@ -35,10 +35,10 @@ process.env.DATABASE_FILE = testDbFile;
     format: index % 2 === 0 ? 'ebook' : 'physical',
   }));
   const tbrBooks = [
-    { title: 'The Next Book', author: 'TBR Author', imageData: firstCover, reason: 'Recommended by a friend.' },
-    { title: '', author: '', imageData: '', reason: '' },
-    { title: 'Another Book', author: 'Another Author', imageData: '', reason: 'For the history shelf.' },
-    { title: '', author: '', imageData: '', reason: '' },
+    { title: 'The Next Book', author: 'TBR Author', imageData: firstCover, length: '320', reason: 'Recommended by a friend.' },
+    { title: '', author: '', imageData: '', length: '', reason: '' },
+    { title: 'Another Book', author: 'Another Author', imageData: '', length: '', reason: 'For the history shelf.' },
+    { title: '', author: '', imageData: '', length: '', reason: '' },
   ];
   const updated = await db.updateProfile({
     ...profile,

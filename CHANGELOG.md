@@ -7,6 +7,12 @@ This project uses Semantic Versioning. Update `VERSION` and add an entry here be
 - Add persistent four-slot To Be Read books with title, author, cover, and reason fields.
 - Add expandable TBR navigation in scene tooltips and a TBR section on public reader pages.
 
+## 0.1.35 - 2026-12-27
+
+- Add page counts to TBR books and preserve them through SQLite and public reader views.
+- Add in-scene scene selection with auto-save, desktop drag navigation, and mobile swipe navigation.
+- Preserve the Night scene when saving or reloading a reader profile.
+
 ## 0.1.33 - 2026-12-26
 
 - Remove decorative quotation marks from reviews on personal pages.

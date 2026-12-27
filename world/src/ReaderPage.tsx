@@ -25,6 +25,7 @@ type PublicTbrBook = {
   title: string;
   author: string;
   imageData?: string;
+  length: string;
   reason: string;
 };
 
@@ -219,6 +220,7 @@ export default function ReaderPage({ username }: { username: string }) {
                 <div className="reader-page-tbr-info">
                   <h3>{book.title}</h3>
                   {book.author && <p className="reader-page-author">{book.author}</p>}
+                  {book.length && <p className="reader-page-tbr-length">{book.length} pages</p>}
                   {book.reason && <p className="reader-page-tbr-reason">{book.reason}</p>}
                 </div>
               </article>

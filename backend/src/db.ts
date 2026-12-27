@@ -77,7 +77,7 @@ function normalizeRecentStatuses(value: unknown): string[] {
 }
 
 function normalizeBackgroundScene(value: unknown): string {
-  if (value === 'sunrise' || value === 'lush-forest' || value === 'mountain-range' || value === 'ocean-beach' || value === 'lake' || value === 'library' || value === 'rain' || value === 'holiday' || value === 'cafe') {
+  if (value === 'sunrise' || value === 'night' || value === 'lush-forest' || value === 'mountain-range' || value === 'ocean-beach' || value === 'lake' || value === 'library' || value === 'rain' || value === 'holiday' || value === 'cafe') {
     return String(value);
   }
   return 'ocean-beach';
@@ -286,6 +286,7 @@ export type ProfileTbrBook = {
   title: string;
   author: string;
   imageData?: string;
+  length: string;
   reason: string;
 };
 
@@ -986,7 +987,7 @@ function parseTbrBooksData(value: unknown): ProfileTbrBook[] {
     try {
       parsed = JSON.parse(value);
     } catch {
-      return Array.from({ length: 4 }, () => ({ title: '', author: '', imageData: '', reason: '' }));
+      return Array.from({ length: 4 }, () => ({ title: '', author: '', imageData: '', length: '', reason: '' }));
     }
   }
   const source = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
@@ -999,6 +1000,7 @@ function parseTbrBooksData(value: unknown): ProfileTbrBook[] {
       title: typeof book.title === 'string' ? book.title.slice(0, 200) : '',
       author: typeof book.author === 'string' ? book.author.slice(0, 120) : '',
       imageData: normalizeBulletinImageData(book.imageData),
+      length: normalizeRecommendationLength(book.length),
       reason: typeof book.reason === 'string' ? book.reason.replace(/[\r\n]+/g, ' ').slice(0, 160) : '',
     };
   });
@@ -1951,7 +1953,7 @@ export async function createProfile(username: string): Promise<Profile> {
     progressMode: selectedBook.progressMode,
     currentBookIndex,
     books,
-    tbrBooks: Array.from({ length: 4 }, () => ({ title: '', author: '', imageData: '', reason: '' })),
+    tbrBooks: Array.from({ length: 4 }, () => ({ title: '', author: '', imageData: '', length: '', reason: '' })),
     recommendations: [],
     favoriteAuthors: [],
     status: 'Reading',

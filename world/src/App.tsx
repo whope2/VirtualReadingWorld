@@ -158,6 +158,7 @@ type ProfileTbrBook = {
   title: string;
   author: string;
   imageData: string;
+  length: string;
   reason: string;
 };
 
@@ -733,6 +734,7 @@ function normalizeIncomingTbrBooks(value: unknown): ProfileTbrBook[] {
       title: typeof source.title === 'string' ? source.title.slice(0, 200) : '',
       author: typeof source.author === 'string' ? source.author.slice(0, 120) : '',
       imageData: typeof source.imageData === 'string' ? source.imageData : '',
+      length: normalizeRecommendationLength(source.length),
       reason: typeof source.reason === 'string' ? source.reason.replace(/[\r\n]+/g, ' ').slice(0, 160) : '',
     };
   });
@@ -991,7 +993,7 @@ function App() {
     editingBookIndex: 0,
     recommendations: [] as ProfileBookRecommendation[],
     editingRecommendationIndex: 0,
-    tbrBooks: Array.from({ length: BOOK_SLOT_COUNT }, () => ({ title: '', author: '', imageData: '', reason: '' })),
+    tbrBooks: Array.from({ length: BOOK_SLOT_COUNT }, () => ({ title: '', author: '', imageData: '', length: '', reason: '' })),
     editingTbrBookIndex: 0,
     favoriteAuthors: '',
     backgroundScene: 'ocean-beach',
@@ -1008,6 +1010,7 @@ function App() {
   const [statusText, setStatusText] = useState('Reading');
   const [isRecentStatusListOpen, setIsRecentStatusListOpen] = useState(false);
   const [scenePreview, setScenePreview] = useState('ocean-beach');
+  const [isScenePickerOpen, setIsScenePickerOpen] = useState(false);
   const [avatarIconDraft, setAvatarIconDraft] = useState('📚');
   const [avatarImageData, setAvatarImageData] = useState('');
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
@@ -1076,6 +1079,10 @@ function App() {
   const [isSceneNativeFullscreen, setIsSceneNativeFullscreen] = useState(false);
   const sceneRef = useRef<HTMLDivElement>(null);
   const sceneSizeRef = useRef<{ width: number; height: number } | null>(null);
+  const sceneSaveTimerRef = useRef<number | null>(null);
+  const scenePanStartRef = useRef<{ x: number; y: number } | null>(null);
+  const scenePanHandledRef = useRef(false);
+  const sceneLastTouchAtRef = useRef(0);
   const forestAudioContextRef = useRef<AudioContext | null>(null);
   const forestAudioSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const forestAudioBufferRef = useRef<AudioBuffer | null>(null);
@@ -1137,7 +1144,7 @@ function App() {
               editingBookIndex: currentBookIndex,
               recommendations: [],
               editingRecommendationIndex: 0,
-              tbrBooks: Array.from({ length: BOOK_SLOT_COUNT }, () => ({ title: '', author: '', imageData: '', reason: '' })),
+              tbrBooks: Array.from({ length: BOOK_SLOT_COUNT }, () => ({ title: '', author: '', imageData: '', length: '', reason: '' })),
               editingTbrBookIndex: 0,
               favoriteAuthors: observerProfile.favoriteAuthors.join(', '),
               backgroundScene: observerProfile.backgroundScene || 'ocean-beach',
@@ -1184,6 +1191,19 @@ function App() {
     celebrationTimersRef.current.forEach((timer) => window.clearTimeout(timer));
     fireworksCleanupRef.current?.();
   }, []);
+
+  useEffect(() => () => {
+    if (sceneSaveTimerRef.current !== null) {
+      window.clearTimeout(sceneSaveTimerRef.current);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (sceneSaveTimerRef.current !== null) {
+      window.clearTimeout(sceneSaveTimerRef.current);
+      sceneSaveTimerRef.current = null;
+    }
+  }, [profile?.username]);
 
   useEffect(() => {
     bulletinPostTrackingRef.current = null;
@@ -2230,11 +2250,16 @@ function App() {
 
   const persistProfile = async (
     overrides: Partial<Profile> = {},
-    mode: 'all' | 'status' | 'books' | 'aboutMe' | 'avatar' | 'recommendations' | 'tbr' = 'all',
+    mode: 'all' | 'status' | 'books' | 'aboutMe' | 'avatar' | 'recommendations' | 'tbr' | 'scene' = 'all',
   ) => {
     const currentProfile = profileRef.current ?? profile;
     const currentProfileForm = profileFormRef.current;
     if (!currentProfile) return null;
+
+    if (mode === 'all' && sceneSaveTimerRef.current !== null) {
+      window.clearTimeout(sceneSaveTimerRef.current);
+      sceneSaveTimerRef.current = null;
+    }
 
     if (currentProfile.isObserver) {
       return null;
@@ -2257,6 +2282,7 @@ function App() {
     const shouldSendTbr = mode === 'all' || mode === 'tbr';
     const shouldSendStatus = mode === 'all' || mode === 'status';
     const shouldSendFullProfile = mode === 'all';
+    const shouldSendScene = mode === 'scene';
     const shouldSendAboutMe = mode === 'all' || mode === 'aboutMe';
     const shouldSendAvatar = mode === 'avatar';
 
@@ -2344,9 +2370,12 @@ function App() {
       payload.status = nextStatus;
     }
 
+    if (shouldSendFullProfile || shouldSendScene) {
+      payload.backgroundScene = overrides.backgroundScene ?? currentProfileForm.backgroundScene ?? currentProfile.backgroundScene ?? 'ocean-beach';
+    }
+
     if (shouldSendFullProfile) {
       payload.favoriteAuthors = favoriteAuthors;
-      payload.backgroundScene = currentProfileForm.backgroundScene || currentProfile.backgroundScene || 'ocean-beach';
       payload.avatarIcon = nextAvatarIcon;
       payload.avatarImageData = nextAvatarImageData;
       payload.positionX = overrides.positionX !== undefined ? overrides.positionX : normalizedAvatarPosition.x;
@@ -2462,6 +2491,9 @@ function App() {
           readingGoal: data?.readingGoal == null ? '' : String(data.readingGoal),
         }));
         setScenePreview(savedScene);
+      } else if (shouldSendScene) {
+        setProfileForm((current) => ({ ...current, backgroundScene: savedScene }));
+        setScenePreview(savedScene);
       } else if (shouldSendRecommendations) {
         setProfileForm((current) => ({
           ...current,
@@ -2556,6 +2588,11 @@ function App() {
   const saveTbrBooks = async () => {
     if (!profile || profile.isObserver) return;
     await persistProfile({}, 'tbr');
+  };
+
+  const saveSelectedScene = async (sceneValue: string) => {
+    if (!profile || profile.isObserver) return;
+    await persistProfile({ backgroundScene: sceneValue }, 'scene');
   };
 
   const addRecommendation = (copyCurrentBook: boolean, sourceBookIndex = safeEditingBookIndex) => {
@@ -2728,7 +2765,7 @@ function App() {
           editingBookIndex: currentBookIndex,
           recommendations: [],
           editingRecommendationIndex: 0,
-          tbrBooks: Array.from({ length: BOOK_SLOT_COUNT }, () => ({ title: '', author: '', imageData: '', reason: '' })),
+          tbrBooks: Array.from({ length: BOOK_SLOT_COUNT }, () => ({ title: '', author: '', imageData: '', length: '', reason: '' })),
           editingTbrBookIndex: 0,
           favoriteAuthors: observerProfile.favoriteAuthors.join(', '),
           backgroundScene: observerProfile.backgroundScene || 'ocean-beach',
@@ -2795,7 +2832,7 @@ function App() {
 
   const safeEditingBookIndex = clampBookIndex(profileForm.editingBookIndex);
   const safeEditingTbrBookIndex = Math.max(0, Math.min(profileForm.editingTbrBookIndex, BOOK_SLOT_COUNT - 1));
-  const editingTbrBook = profileForm.tbrBooks[safeEditingTbrBookIndex] ?? { title: '', author: '', imageData: '', reason: '' };
+  const editingTbrBook = profileForm.tbrBooks[safeEditingTbrBookIndex] ?? { title: '', author: '', imageData: '', length: '', reason: '' };
   const recommendationSourceBookOptions = BOOK_SLOT_OPTIONS.filter((slot) => Boolean(profileForm.books[slot.index]?.title.trim()));
   const activeRecommendationSourceBookIndex = recommendationSourceBookOptions.some((slot) => slot.index === recommendationSourceBookIndex)
     ? recommendationSourceBookIndex
@@ -2977,6 +3014,83 @@ function App() {
 
   const selectedScene = profileForm.backgroundScene || scenePreview;
   const selectedSceneOption = SCENE_OPTIONS.find((option) => option.value === selectedScene) ?? SCENE_OPTIONS[0];
+  const selectScene = (sceneValue: string) => {
+    setProfileForm((current) => ({ ...current, backgroundScene: sceneValue }));
+    setScenePreview(sceneValue);
+    setIsScenePickerOpen(false);
+    if (!profile || profile.isObserver || sceneValue === (profile.backgroundScene || 'ocean-beach')) {
+      if (sceneSaveTimerRef.current !== null) {
+        window.clearTimeout(sceneSaveTimerRef.current);
+        sceneSaveTimerRef.current = null;
+      }
+      return;
+    }
+    if (sceneSaveTimerRef.current !== null) {
+      window.clearTimeout(sceneSaveTimerRef.current);
+    }
+    sceneSaveTimerRef.current = window.setTimeout(() => {
+      sceneSaveTimerRef.current = null;
+      void saveSelectedScene(sceneValue);
+    }, 350);
+  };
+  const navigateScene = (direction: number) => {
+    const currentIndex = SCENE_OPTIONS.findIndex((option) => option.value === selectedSceneOption.value);
+    const nextIndex = (currentIndex + direction + SCENE_OPTIONS.length) % SCENE_OPTIONS.length;
+    selectScene(SCENE_OPTIONS[nextIndex].value);
+  };
+  const handleSceneTouchStart = (event: React.TouchEvent<HTMLElement>) => {
+    sceneLastTouchAtRef.current = Date.now();
+    if (!profile || profile.isObserver || event.touches.length !== 1) {
+      scenePanStartRef.current = null;
+      return;
+    }
+    const target = event.target as HTMLElement;
+    if (target.closest('button, a, input, textarea, select, .avatar-wrapper')) {
+      scenePanStartRef.current = null;
+      return;
+    }
+    const touch = event.touches[0];
+    scenePanStartRef.current = { x: touch.clientX, y: touch.clientY };
+  };
+  const handleSceneTouchEnd = (event: React.TouchEvent<HTMLElement>) => {
+    const start = scenePanStartRef.current;
+    scenePanStartRef.current = null;
+    if (!start || !profile || profile.isObserver || loading || event.changedTouches.length !== 1) return;
+    const touch = event.changedTouches[0];
+    const deltaX = touch.clientX - start.x;
+    const deltaY = touch.clientY - start.y;
+    if (Math.abs(deltaX) < 60 || Math.abs(deltaX) < Math.abs(deltaY) * 1.25) return;
+    scenePanHandledRef.current = true;
+    window.setTimeout(() => {
+      scenePanHandledRef.current = false;
+    }, 500);
+    navigateScene(deltaX < 0 ? 1 : -1);
+  };
+  const handleSceneMouseDown = (event: React.MouseEvent<HTMLElement>) => {
+    if (event.button !== 0 || Date.now() - sceneLastTouchAtRef.current < 800 || !profile || profile.isObserver) {
+      scenePanStartRef.current = null;
+      return;
+    }
+    const target = event.target as HTMLElement;
+    if (target.closest('button, a, input, textarea, select, .avatar-wrapper')) {
+      scenePanStartRef.current = null;
+      return;
+    }
+    scenePanStartRef.current = { x: event.clientX, y: event.clientY };
+  };
+  const handleSceneMouseUp = (event: React.MouseEvent<HTMLElement>) => {
+    const start = scenePanStartRef.current;
+    scenePanStartRef.current = null;
+    if (!start || !profile || profile.isObserver || loading) return;
+    const deltaX = event.clientX - start.x;
+    const deltaY = event.clientY - start.y;
+    if (Math.abs(deltaX) < 60 || Math.abs(deltaX) < Math.abs(deltaY) * 1.25) return;
+    scenePanHandledRef.current = true;
+    window.setTimeout(() => {
+      scenePanHandledRef.current = false;
+    }, 500);
+    navigateScene(deltaX < 0 ? 1 : -1);
+  };
   const isForestScene = selectedSceneOption.value === 'lush-forest';
   const isRainScene = selectedSceneOption.value === 'rain';
   const announcementVariant = announcementVariantForScene(selectedSceneOption.value);
@@ -3924,6 +4038,7 @@ function App() {
                               <div className="reader-tbr-book-details">
                                 <strong>{tbrBookForPopup.title}</strong>
                                 {tbrBookForPopup.author && <span>{tbrBookForPopup.author}</span>}
+                                {tbrBookForPopup.length && <span className="reader-recommendation-length">{tbrBookForPopup.length} pages</span>}
                                 {tbrBookForPopup.reason && <p>{tbrBookForPopup.reason}</p>}
                               </div>
                             </article>
@@ -4050,6 +4165,10 @@ function App() {
   );
 
   const handleSceneClick = async (event: React.MouseEvent<HTMLDivElement>) => {
+    if (scenePanHandledRef.current) {
+      scenePanHandledRef.current = false;
+      return;
+    }
     const scene = sceneRef.current;
     if (!scene || !profile || profile.isObserver) return;
 
@@ -4352,13 +4471,63 @@ function App() {
         </>
       ) : (
         <div className={`scene-shell ${isSceneExpanded ? 'scene-shell-immersive' : ''}`}>
-          <section className={`scene-panel ${isSceneExpanded ? 'scene-panel-immersive' : ''}`} ref={sceneRef} onClick={handleSceneClick}>
+          <section
+            className={`scene-panel ${isSceneExpanded ? 'scene-panel-immersive' : ''}`}
+            ref={sceneRef}
+            onClick={handleSceneClick}
+            onMouseDown={handleSceneMouseDown}
+            onMouseUp={handleSceneMouseUp}
+            onMouseLeave={() => { scenePanStartRef.current = null; }}
+            onTouchStart={handleSceneTouchStart}
+            onTouchEnd={handleSceneTouchEnd}
+            onTouchCancel={() => { scenePanStartRef.current = null; }}
+          >
             <img
               className={`scene-image ${selectedSceneOption.value === 'sunrise' || selectedSceneOption.value === 'night' ? 'scene-image-left-focus' : selectedSceneOption.value === 'holiday' ? 'scene-image-holiday-focus' : ''}`}
               src={scenePanelBackgroundImage}
               alt=""
             />
             <div className="scene-overlay" style={{ background: scenePanelOverlay }} />
+            <div className="scene-panel-navigation" onClick={(event) => event.stopPropagation()}>
+              {!profile.isObserver && (
+                <button type="button" className="scene-navigation-arrow" aria-label="Previous scene" title="Previous scene" onClick={() => navigateScene(-1)} disabled={loading}>‹</button>
+              )}
+              <button
+                type="button"
+                id="scene-picker-toggle"
+                className="scene-navigation-current"
+                aria-expanded={!profile.isObserver && isScenePickerOpen}
+                aria-controls="scene-picker-options"
+                disabled={loading}
+                onClick={() => {
+                  if (!profile.isObserver) setIsScenePickerOpen((open) => !open);
+                }}
+              >
+                <span className="scene-navigation-eyebrow">Reading scene</span>
+                <span className="scene-navigation-name">{selectedSceneOption.label}</span>
+              </button>
+              {!profile.isObserver && (
+                <button type="button" className="scene-navigation-arrow" aria-label="Next scene" title="Next scene" onClick={() => navigateScene(1)} disabled={loading}>›</button>
+              )}
+              {!profile.isObserver && isScenePickerOpen && (
+                <div id="scene-picker-options" className="scene-picker-options" role="group" aria-label="Choose a reading scene">
+                  {SCENE_OPTIONS.map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      className={`scene-picker-option ${selectedSceneOption.value === option.value ? 'scene-picker-option-active' : ''}`}
+                      style={{ backgroundImage: `linear-gradient(0deg, rgba(10, 22, 32, 0.62), rgba(10, 22, 32, 0.04)), url("${import.meta.env.BASE_URL}${option.imagePath}")` }}
+                      aria-pressed={selectedSceneOption.value === option.value}
+                      disabled={loading}
+                      onClick={() => selectScene(option.value)}
+                    >
+                      <span>{option.shortLabel}</span>
+                      {option.badge && <span aria-hidden="true">{option.badge}</span>}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
             <button
               type="button"
               className="scene-fullscreen-toggle"
@@ -4581,31 +4750,6 @@ function App() {
             {!isProfileCollapsed && !profile.isObserver ? (
               <form id="profile-editor-body" onSubmit={saveProfile}>
                 {error && <div className="error" role="alert">{error}</div>}
-                <div className="profile-field">
-                  <label>Reading scene</label>
-                  <div className="scene-option-buttons" role="group" aria-label="Reading scene options">
-                    {SCENE_OPTIONS.map((option) => (
-                      <button
-                        key={option.value}
-                        type="button"
-                        className={`scene-option-button ${(profileForm.backgroundScene || profile?.backgroundScene || 'ocean-beach') === option.value ? 'scene-option-button-active' : ''}`}
-                        onClick={() => {
-                          setProfileForm((current) => ({
-                            ...current,
-                            backgroundScene: option.value,
-                          }));
-                          setScenePreview(option.value);
-                        }}
-                      >
-                        <span className="scene-option-button-main">
-                          {option.icon && <span className="scene-option-button-icon" aria-hidden="true">{option.icon}</span>}
-                          <span>{option.shortLabel}</span>
-                        </span>
-                        {option.badge && <span className="scene-option-button-badge" aria-hidden="true">{option.badge}</span>}
-                      </button>
-                    ))}
-                  </div>
-                </div>
                 <div className="profile-section-card profile-status-section-card">
                   <div className="profile-field">
                     <label htmlFor="statusText">Reading status or mood</label>
@@ -5135,6 +5279,25 @@ function App() {
                           </div>
                         )}
                       </div>
+                    </div>
+                    <div className="profile-field">
+                      <label htmlFor="tbrBookLength">Length (pages)</label>
+                      <input
+                        id="tbrBookLength"
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        maxLength={12}
+                        value={editingTbrBook.length}
+                        onChange={(event) => {
+                          const length = event.target.value;
+                          if (!/^\d*$/.test(length)) return;
+                          setProfileForm((current) => ({
+                            ...current,
+                            tbrBooks: current.tbrBooks.map((book, index) => index === safeEditingTbrBookIndex ? { ...book, length } : book),
+                          }));
+                        }}
+                      />
                     </div>
                     <div className="profile-field book-feeling-field">
                       <label htmlFor="tbrBookReason">Reason on my TBR</label>
