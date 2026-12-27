@@ -237,6 +237,7 @@ export type Profile = {
   progressMode: 'pages' | 'audio';
   currentBookIndex: number;
   books: ProfileBook[];
+  tbrBooks: ProfileTbrBook[];
   recommendations: ProfileBookRecommendation[];
   aboutMeBio: string;
   aboutMeLink: string;
@@ -279,6 +280,13 @@ export type ProfileBookRecommendation = {
   length: string;
   bookReview: string;
   rating: number;
+};
+
+export type ProfileTbrBook = {
+  title: string;
+  author: string;
+  imageData?: string;
+  reason: string;
 };
 
 export type BulletinPost = {
@@ -972,6 +980,30 @@ function parseRecommendationsData(value: unknown): ProfileBookRecommendation[] {
   });
 }
 
+function parseTbrBooksData(value: unknown): ProfileTbrBook[] {
+  let parsed = value;
+  if (typeof value === 'string' && value.trim()) {
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      return Array.from({ length: 4 }, () => ({ title: '', author: '', imageData: '', reason: '' }));
+    }
+  }
+  const source = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>).tbrBooks
+    : undefined;
+  return Array.from({ length: 4 }, (_unused, index) => {
+    const entry = Array.isArray(source) ? source[index] : undefined;
+    const book = typeof entry === 'object' && entry !== null ? entry as Record<string, unknown> : {};
+    return {
+      title: typeof book.title === 'string' ? book.title.slice(0, 200) : '',
+      author: typeof book.author === 'string' ? book.author.slice(0, 120) : '',
+      imageData: normalizeBulletinImageData(book.imageData),
+      reason: typeof book.reason === 'string' ? book.reason.replace(/[\r\n]+/g, ' ').slice(0, 160) : '',
+    };
+  });
+}
+
 function normalizeReadingCount(value: unknown): number | null {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
@@ -1003,10 +1035,11 @@ function parseAboutMeData(value: unknown): { aboutMeBio: string; aboutMeLink: st
   };
 }
 
-function serializeBooksData(books: ProfileBook[], aboutMeBio = '', aboutMeLink = '', booksRead?: number | null, readingGoal?: number | null, bulletinLastViewedAt = 0, bulletinLastViewedPostId = 0, recommendations: ProfileBookRecommendation[] = []): string {
+function serializeBooksData(books: ProfileBook[], aboutMeBio = '', aboutMeLink = '', booksRead?: number | null, readingGoal?: number | null, bulletinLastViewedAt = 0, bulletinLastViewedPostId = 0, recommendations: ProfileBookRecommendation[] = [], tbrBooks: ProfileTbrBook[] = []): string {
   return JSON.stringify({
     books,
     recommendations,
+    tbrBooks,
     aboutMeBio: typeof aboutMeBio === 'string' ? aboutMeBio.trim().slice(0, 280) : '',
     aboutMeLink: typeof aboutMeLink === 'string' ? aboutMeLink.trim().slice(0, 500) : '',
     booksRead: normalizeReadingCount(booksRead),
@@ -1029,6 +1062,7 @@ function mapProfileRow(row: any): Profile {
   };
   const books = parseBooksData(row.books_data ?? row.booksData, singleBookFallback);
   const recommendations = parseRecommendationsData(row.books_data ?? row.booksData);
+  const tbrBooks = parseTbrBooksData(row.books_data ?? row.booksData);
   const aboutMe = parseAboutMeData(row.books_data ?? row.booksData);
   const storedBookIndex = clampBookIndex(row.current_book_index ?? row.currentBookIndex ?? 0);
   const currentBookIndex = storedBookIndex === PROFILE_BOOK_SLOT_COUNT - 1
@@ -1050,6 +1084,7 @@ function mapProfileRow(row: any): Profile {
     currentBookIndex,
     books,
     recommendations,
+    tbrBooks,
     ...aboutMe,
     favoriteAuthors: parseFavoriteAuthors(row.favorite_authors ?? row.favoriteAuthors),
     status: normalizeStatus(row.status),
@@ -1916,6 +1951,7 @@ export async function createProfile(username: string): Promise<Profile> {
     progressMode: selectedBook.progressMode,
     currentBookIndex,
     books,
+    tbrBooks: Array.from({ length: 4 }, () => ({ title: '', author: '', imageData: '', reason: '' })),
     recommendations: [],
     favoriteAuthors: [],
     status: 'Reading',
@@ -1988,6 +2024,7 @@ export async function updateProfile(profile: Profile, enforceActiveLimit = false
   };
   const safeBooks = parseBooksData(profile.books, legacySelectedBook);
   const safeRecommendations = parseRecommendationsData({ recommendations: profile.recommendations });
+  const safeTbrBooks = parseTbrBooksData({ tbrBooks: profile.tbrBooks });
   const isBetweenBooks = safeCurrentBookIndex === BETWEEN_BOOKS_INDEX;
   const safeSelectedBook = normalizeBookEntry({
     ...(isBetweenBooks ? legacySelectedBook : safeBooks[safeCurrentBookIndex]),
@@ -2090,7 +2127,7 @@ export async function updateProfile(profile: Profile, enforceActiveLimit = false
              recent_statuses_json = $19
          WHERE username = $1
            RETURNING username, current_book, current_author, current_page, total_page_count, progress_mode, books_data, current_book_index, favorite_authors, status, recent_statuses_json, position_x, position_y, avatar_icon, avatar_image_data, background_scene, is_active, login_time_utc, is_ghost, status_like_count`,
-          [profile.username, safeSelectedBook.title, safeSelectedBook.author, safeSelectedBook.currentProgress, safeSelectedBook.totalProgress, safeSelectedBook.progressMode, serializeBooksData(safeBooks, profile.aboutMeBio, profile.aboutMeLink, profile.booksRead, profile.readingGoal, profile.bulletinLastViewedAt, profile.bulletinLastViewedPostId, safeRecommendations), safeCurrentBookIndex, serializeFavoriteAuthors(profile.favoriteAuthors), safeStatus, toStoredPosition(profile.positionX), toStoredPosition(profile.positionY), profile.avatarIcon, safeAvatarImageData, profile.backgroundScene, profile.isActive, persistedLoginTimeUtc, now, JSON.stringify(nextRecentStatuses)]
+          [profile.username, safeSelectedBook.title, safeSelectedBook.author, safeSelectedBook.currentProgress, safeSelectedBook.totalProgress, safeSelectedBook.progressMode, serializeBooksData(safeBooks, profile.aboutMeBio, profile.aboutMeLink, profile.booksRead, profile.readingGoal, profile.bulletinLastViewedAt, profile.bulletinLastViewedPostId, safeRecommendations, safeTbrBooks), safeCurrentBookIndex, serializeFavoriteAuthors(profile.favoriteAuthors), safeStatus, toStoredPosition(profile.positionX), toStoredPosition(profile.positionY), profile.avatarIcon, safeAvatarImageData, profile.backgroundScene, profile.isActive, persistedLoginTimeUtc, now, JSON.stringify(nextRecentStatuses)]
       );
 
       await client.query('COMMIT');
@@ -2198,7 +2235,7 @@ INSERT INTO profiles(username, current_book, current_author, current_page, total
       safeSelectedBook.currentProgress,
       safeSelectedBook.totalProgress,
       safeSelectedBook.progressMode,
-      serializeBooksData(safeBooks, profile.aboutMeBio, profile.aboutMeLink, profile.booksRead, profile.readingGoal, profile.bulletinLastViewedAt, profile.bulletinLastViewedPostId, safeRecommendations),
+      serializeBooksData(safeBooks, profile.aboutMeBio, profile.aboutMeLink, profile.booksRead, profile.readingGoal, profile.bulletinLastViewedAt, profile.bulletinLastViewedPostId, safeRecommendations, safeTbrBooks),
       safeCurrentBookIndex,
       serializeFavoriteAuthors(profile.favoriteAuthors),
       safeStatus,

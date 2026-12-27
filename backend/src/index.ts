@@ -20,6 +20,7 @@ const announcementFilePath = process.env.ANNOUNCEMENT_FILE
 type BookFormat = 'physical' | 'ebook' | 'audiobook';
 
 type ProfileBookRecommendation = import('./db').ProfileBookRecommendation;
+type ProfileTbrBook = import('./db').ProfileTbrBook;
 
 type ProfileBookPayload = {
   title: string;
@@ -117,6 +118,19 @@ function normalizeRecommendations(value: unknown, fallback: ProfileBookRecommend
       length: normalizeRecommendationLength(source.length),
       bookReview: typeof source.bookReview === 'string' ? source.bookReview.slice(0, 1000) : '',
       rating: normalizeRating(source.rating),
+    };
+  });
+}
+
+function normalizeTbrBooks(value: unknown, fallback: ProfileTbrBook[]): ProfileTbrBook[] {
+  if (!Array.isArray(value)) return fallback;
+  return Array.from({ length: 4 }, (_unused, index) => {
+    const source = typeof value[index] === 'object' && value[index] !== null ? value[index] as Record<string, unknown> : {};
+    return {
+      title: typeof source.title === 'string' ? source.title.slice(0, 200) : '',
+      author: typeof source.author === 'string' ? source.author.slice(0, 120) : '',
+      imageData: typeof source.imageData === 'string' ? source.imageData : '',
+      reason: typeof source.reason === 'string' ? source.reason.replace(/[\r\n]+/g, ' ').slice(0, 160) : '',
     };
   });
 }
@@ -245,6 +259,7 @@ app.get('/api/admin/diagnostics', async (req, res) => {
           ...recommendation,
           hasImage: Boolean(imageData),
         })),
+        tbrBooks: profile.tbrBooks.map(({ imageData, ...book }) => ({ ...book, hasImage: Boolean(imageData) })),
         aboutMeBio: profile.aboutMeBio,
         aboutMeLink: profile.aboutMeLink,
         booksRead: profile.booksRead,
@@ -485,6 +500,7 @@ app.get('/api/public-profile/:username', async (req, res) => {
       recommendations: profile.recommendations.map(({ title, author, imageData, length, bookReview, rating }) => ({
         title, author, imageData, length, bookReview, rating,
       })),
+      tbrBooks: profile.tbrBooks.map(({ title, author, imageData, reason }) => ({ title, author, imageData, reason })),
     });
   } catch (error) {
     console.error('GET /api/public-profile error', error);
@@ -498,7 +514,7 @@ app.put('/api/profile/:username', async (req, res) => {
     return res.status(400).json({ error: 'username is required' });
   }
 
-  const { books, recommendations, currentBookIndex, currentBook, currentAuthor, currentPage, totalPageCount, progressMode, favoriteAuthors, status, aboutMeBio, aboutMeLink, booksRead, readingGoal, positionX, positionY, avatarIcon, avatarImageData, backgroundScene, isActive, loginTimeUtc } = req.body ?? {};
+  const { books, recommendations, tbrBooks, currentBookIndex, currentBook, currentAuthor, currentPage, totalPageCount, progressMode, favoriteAuthors, status, aboutMeBio, aboutMeLink, booksRead, readingGoal, positionX, positionY, avatarIcon, avatarImageData, backgroundScene, isActive, loginTimeUtc } = req.body ?? {};
 
   for (const value of [booksRead, readingGoal]) {
     if (value !== undefined && value !== null && (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0)) {
@@ -611,6 +627,7 @@ app.put('/api/profile/:username', async (req, res) => {
       currentBookIndex: parsedCurrentBookIndex,
       books: normalizedBooks,
       recommendations: normalizeRecommendations(recommendations, profile.recommendations),
+      tbrBooks: normalizeTbrBooks(tbrBooks, profile.tbrBooks),
       favoriteAuthors: authors,
       status: parsedStatus,
       aboutMeBio: typeof aboutMeBio === 'string' ? aboutMeBio.trim().slice(0, 280) : profile.aboutMeBio,

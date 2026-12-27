@@ -759,14 +759,53 @@ header .app-tagline {
   margin: 6px 0 0;
 }
 
-.reader-recommendations {
+.reader-popup-books {
   margin-top: 16px;
 }
 
+.reader-popup-list-controls {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
 .reader-recommendations-heading {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
   margin-bottom: 6px;
+  padding: 7px 5px;
+  border: 1px solid rgba(175, 220, 245, 0.5);
+  border-radius: 6px;
+  background: #254c66;
+  color: #f5fbff;
   font-size: 0.8rem;
+  font-weight: 700;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.reader-recommendations-heading:hover {
+  background: #32627f;
+}
+
+.reader-recommendations-heading.reader-list-toggle-active {
+  border-color: #9bd8c3;
+  background: #236657;
+  color: #ffffff;
+}
+
+.reader-recommendations-heading.reader-list-toggle-active:hover {
+  background: #2d7a69;
+}
+
+.reader-recommendations-heading:focus-visible {
+  outline: 2px solid #b9dcff;
+  outline-offset: 2px;
 }
 
 .reader-recommendations-viewer {
@@ -780,6 +819,54 @@ header .app-tagline {
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 7px;
   background: rgba(255, 255, 255, 0.08);
+}
+
+.reader-tbr-viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 260px;
+  overflow: auto;
+  margin-top: 7px;
+  padding: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.reader-tbr-book {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.reader-tbr-book:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.reader-tbr-cover {
+  flex: 0 0 48px;
+  width: 48px;
+  max-height: 68px;
+  object-fit: cover;
+  border-radius: 3px;
+}
+
+.reader-tbr-book-details {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.reader-tbr-book-details p {
+  margin: 3px 0 0;
+  color: rgba(255, 255, 255, 0.82);
 }
 
 .reader-recommendations-navigation {
@@ -1258,7 +1345,7 @@ header .app-tagline {
 }
 
 @media (max-width: 640px) {
-  .reader-recommendations {
+  .reader-popup-books {
     margin-top: 16px;
   }
 

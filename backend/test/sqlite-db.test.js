@@ -34,6 +34,12 @@ process.env.DATABASE_FILE = testDbFile;
     rating: index / 2,
     format: index % 2 === 0 ? 'ebook' : 'physical',
   }));
+  const tbrBooks = [
+    { title: 'The Next Book', author: 'TBR Author', imageData: firstCover, reason: 'Recommended by a friend.' },
+    { title: '', author: '', imageData: '', reason: '' },
+    { title: 'Another Book', author: 'Another Author', imageData: '', reason: 'For the history shelf.' },
+    { title: '', author: '', imageData: '', reason: '' },
+  ];
   const updated = await db.updateProfile({
     ...profile,
     currentPage: 100,
@@ -46,6 +52,7 @@ process.env.DATABASE_FILE = testDbFile;
     booksRead: 0,
     readingGoal: 42,
     recommendations,
+    tbrBooks,
     bulletinLastViewedAt: 1795916778444,
     bulletinLastViewedPostId: 7,
     books: [
@@ -86,6 +93,7 @@ process.env.DATABASE_FILE = testDbFile;
   assert.strictEqual(reloaded.booksRead, 0);
   assert.strictEqual(reloaded.readingGoal, 42);
   assert.deepStrictEqual(reloaded.recommendations, expectedRecommendations);
+  assert.deepStrictEqual(reloaded.tbrBooks, tbrBooks);
   assert.strictEqual(reloaded.bulletinLastViewedAt, 1795916778444);
   assert.strictEqual(reloaded.bulletinLastViewedPostId, 7);
 

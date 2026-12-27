@@ -21,6 +21,13 @@ type PublicRecommendation = {
   rating: number;
 };
 
+type PublicTbrBook = {
+  title: string;
+  author: string;
+  imageData?: string;
+  reason: string;
+};
+
 type PublicProfile = {
   username: string;
   avatarIcon: string;
@@ -32,6 +39,7 @@ type PublicProfile = {
   favoriteAuthors: string[];
   books: PublicBook[];
   recommendations: PublicRecommendation[];
+  tbrBooks: PublicTbrBook[];
 };
 
 function safeExternalUrl(value: string): string | null {
@@ -105,6 +113,7 @@ export default function ReaderPage({ username }: { username: string }) {
   const recommendations = profile.recommendations
     .map((book, index) => ({ ...book, listIndex: index + 1 }))
     .filter((book) => book.title.trim());
+  const tbrBooks = (profile.tbrBooks ?? []).filter((book) => book.title.trim());
   const aboutLink = safeExternalUrl(profile.aboutMeLink);
   const avatarSrc = profile.avatarImageData.startsWith('data:image/') ? profile.avatarImageData : '';
   const yearlyGoal = Number(profile.readingGoal);
@@ -195,6 +204,27 @@ export default function ReaderPage({ username }: { username: string }) {
             })}
           </div>
         ) : <p className="reader-page-empty">Nothing on the nightstand just now.</p>}
+      </section>
+
+      <section className="reader-page-section reader-page-tbr" aria-labelledby="tbr-title">
+        <div className="reader-page-section-heading">
+          <p className="reader-page-kicker">Up next</p>
+          <h2 id="tbr-title">To Be Read <span>{tbrBooks.length}</span></h2>
+        </div>
+        {tbrBooks.length ? (
+          <div className="reader-page-tbr-grid">
+            {tbrBooks.map((book, index) => (
+              <article className="reader-page-tbr-book" key={`${book.title}-${index}`}>
+                <BookCover src={book.imageData} title={book.title} />
+                <div className="reader-page-tbr-info">
+                  <h3>{book.title}</h3>
+                  {book.author && <p className="reader-page-author">{book.author}</p>}
+                  {book.reason && <p className="reader-page-tbr-reason">{book.reason}</p>}
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : <p className="reader-page-empty">No books on the TBR shelf yet.</p>}
       </section>
 
       <section className="reader-page-section reader-page-recommendations" aria-labelledby="recommendations-title">

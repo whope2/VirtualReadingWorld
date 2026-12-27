@@ -12,6 +12,7 @@ type Profile = {
   currentBookIndex: number;
   books: ProfileBook[];
   recommendations?: ProfileBookRecommendation[];
+  tbrBooks?: ProfileTbrBook[];
   aboutMeBio?: string;
   aboutMeLink?: string;
   booksRead?: number | null;
@@ -151,6 +152,13 @@ type ProfileBookRecommendation = {
   length: string;
   bookReview: string;
   rating: number;
+};
+
+type ProfileTbrBook = {
+  title: string;
+  author: string;
+  imageData: string;
+  reason: string;
 };
 
 type ProfileBookDraft = {
@@ -716,6 +724,20 @@ function normalizeIncomingRecommendations(value: unknown): ProfileBookRecommenda
   });
 }
 
+function normalizeIncomingTbrBooks(value: unknown): ProfileTbrBook[] {
+  return Array.from({ length: BOOK_SLOT_COUNT }, (_unused, index) => {
+    const source = Array.isArray(value) && typeof value[index] === 'object' && value[index] !== null
+      ? value[index] as Partial<ProfileTbrBook>
+      : {};
+    return {
+      title: typeof source.title === 'string' ? source.title.slice(0, 200) : '',
+      author: typeof source.author === 'string' ? source.author.slice(0, 120) : '',
+      imageData: typeof source.imageData === 'string' ? source.imageData : '',
+      reason: typeof source.reason === 'string' ? source.reason.replace(/[\r\n]+/g, ' ').slice(0, 160) : '',
+    };
+  });
+}
+
 function clampBookIndex(value: unknown): number {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) {
@@ -969,6 +991,8 @@ function App() {
     editingBookIndex: 0,
     recommendations: [] as ProfileBookRecommendation[],
     editingRecommendationIndex: 0,
+    tbrBooks: Array.from({ length: BOOK_SLOT_COUNT }, () => ({ title: '', author: '', imageData: '', reason: '' })),
+    editingTbrBookIndex: 0,
     favoriteAuthors: '',
     backgroundScene: 'ocean-beach',
     aboutMeBio: '',
@@ -991,7 +1015,10 @@ function App() {
   const [pinnedReaderUsername, setPinnedReaderUsername] = useState<string | null>(null);
   const [tooltipBookSelection, setTooltipBookSelection] = useState<{ username: string; bookIndex: number; currentBookIndex: number } | null>(null);
   const [aboutMePopupUsername, setAboutMePopupUsername] = useState<string | null>(null);
+  const [recommendationPopupUsername, setRecommendationPopupUsername] = useState<string | null>(null);
+  const [tbrPopupUsername, setTbrPopupUsername] = useState<string | null>(null);
   const [recommendationPopupIndex, setRecommendationPopupIndex] = useState(0);
+  const [tbrPopupIndex, setTbrPopupIndex] = useState(0);
   const [announcementMessage, setAnnouncementMessage] = useState('');
   const [celebrationMessage, setCelebrationMessage] = useState('');
   const [otherReaders, setOtherReaders] = useState<SceneReader[]>([]);
@@ -1110,6 +1137,8 @@ function App() {
               editingBookIndex: currentBookIndex,
               recommendations: [],
               editingRecommendationIndex: 0,
+              tbrBooks: Array.from({ length: BOOK_SLOT_COUNT }, () => ({ title: '', author: '', imageData: '', reason: '' })),
+              editingTbrBookIndex: 0,
               favoriteAuthors: observerProfile.favoriteAuthors.join(', '),
               backgroundScene: observerProfile.backgroundScene || 'ocean-beach',
               aboutMeBio: '',
@@ -1422,6 +1451,7 @@ function App() {
         books: profileToBookDrafts(books),
         editingBookIndex: currentBookIndex,
         recommendations: normalizeIncomingRecommendations(profile.recommendations),
+        tbrBooks: normalizeIncomingTbrBooks(profile.tbrBooks),
         favoriteAuthors: profile.favoriteAuthors.join(', '),
         backgroundScene: current.backgroundScene || profile.backgroundScene || 'ocean-beach',
       }));
@@ -2200,7 +2230,7 @@ function App() {
 
   const persistProfile = async (
     overrides: Partial<Profile> = {},
-    mode: 'all' | 'status' | 'books' | 'aboutMe' | 'avatar' | 'recommendations' = 'all',
+    mode: 'all' | 'status' | 'books' | 'aboutMe' | 'avatar' | 'recommendations' | 'tbr' = 'all',
   ) => {
     const currentProfile = profileRef.current ?? profile;
     const currentProfileForm = profileFormRef.current;
@@ -2224,6 +2254,7 @@ function App() {
     const sessionVersion = sessionVersionRef.current;
     const shouldSendBooks = mode === 'all' || mode === 'books';
     const shouldSendRecommendations = mode === 'all' || mode === 'recommendations';
+    const shouldSendTbr = mode === 'all' || mode === 'tbr';
     const shouldSendStatus = mode === 'all' || mode === 'status';
     const shouldSendFullProfile = mode === 'all';
     const shouldSendAboutMe = mode === 'all' || mode === 'aboutMe';
@@ -2301,8 +2332,12 @@ function App() {
 
     const recommendationsToSave = normalizeIncomingRecommendations(currentProfileForm.recommendations)
       .filter((recommendation) => recommendation.title.trim());
+    const tbrBooksToSave = normalizeIncomingTbrBooks(currentProfileForm.tbrBooks);
     if (shouldSendRecommendations) {
       payload.recommendations = recommendationsToSave;
+    }
+    if (shouldSendTbr) {
+      payload.tbrBooks = tbrBooksToSave;
     }
 
     if (shouldSendStatus) {
@@ -2384,6 +2419,8 @@ function App() {
       const normalizedIncoming = normalizeIncomingBooks(data as Partial<Profile>);
       const recommendationFallback = shouldSendRecommendations ? recommendationsToSave : currentProfile.recommendations;
       const normalizedRecommendations = normalizeIncomingRecommendations(data?.recommendations ?? recommendationFallback);
+      const tbrFallback = shouldSendTbr ? tbrBooksToSave : currentProfile.tbrBooks;
+      const normalizedTbrBooks = normalizeIncomingTbrBooks(data?.tbrBooks ?? tbrFallback);
       const savedBook = normalizedIncoming.books[normalizedIncoming.currentBookIndex] ?? normalizedIncoming.books[0];
       const persistedAvatarImageData = typeof data?.avatarImageData === 'string'
         ? data.avatarImageData
@@ -2394,6 +2431,7 @@ function App() {
           ...data,
           books: normalizedIncoming.books,
           recommendations: normalizedRecommendations,
+          tbrBooks: normalizedTbrBooks,
           currentBookIndex: normalizedIncoming.currentBookIndex,
           currentBook: savedBook?.title ?? data?.currentBook,
           currentAuthor: savedBook?.author ?? data?.currentAuthor,
@@ -2416,6 +2454,7 @@ function App() {
           books: profileToBookDrafts(normalizedIncoming.books),
           editingBookIndex: normalizedIncoming.currentBookIndex,
           recommendations: normalizedRecommendations,
+          tbrBooks: normalizedTbrBooks,
           backgroundScene: savedScene,
           aboutMeBio: data?.aboutMeBio || '',
           aboutMeLink: data?.aboutMeLink || '',
@@ -2428,6 +2467,11 @@ function App() {
           ...current,
           recommendations: normalizedRecommendations,
           editingRecommendationIndex: Math.min(current.editingRecommendationIndex, Math.max(0, normalizedRecommendations.length - 1)),
+        }));
+      } else if (shouldSendTbr) {
+        setProfileForm((current) => ({
+          ...current,
+          tbrBooks: normalizedTbrBooks,
         }));
       } else if (shouldSendAvatar) {
         setAvatarIconDraft(data?.avatarIcon || nextAvatarIcon || currentProfile.avatarIcon || '📚');
@@ -2507,6 +2551,11 @@ function App() {
       return;
     }
     await persistProfile({}, 'recommendations');
+  };
+
+  const saveTbrBooks = async () => {
+    if (!profile || profile.isObserver) return;
+    await persistProfile({}, 'tbr');
   };
 
   const addRecommendation = (copyCurrentBook: boolean, sourceBookIndex = safeEditingBookIndex) => {
@@ -2679,6 +2728,8 @@ function App() {
           editingBookIndex: currentBookIndex,
           recommendations: [],
           editingRecommendationIndex: 0,
+          tbrBooks: Array.from({ length: BOOK_SLOT_COUNT }, () => ({ title: '', author: '', imageData: '', reason: '' })),
+          editingTbrBookIndex: 0,
           favoriteAuthors: observerProfile.favoriteAuthors.join(', '),
           backgroundScene: observerProfile.backgroundScene || 'ocean-beach',
           aboutMeBio: '',
@@ -2731,6 +2782,8 @@ function App() {
   useEffect(() => {
     setTooltipBookSelection(null);
     setAboutMePopupUsername(null);
+    setRecommendationPopupUsername(null);
+    setTbrPopupUsername(null);
   }, [activeTooltipUsername]);
   const [tooltipHeight, setTooltipHeight] = useState(0);
   useLayoutEffect(() => {
@@ -2741,6 +2794,8 @@ function App() {
   const isSceneExpanded = isSceneImmersive || isSceneNativeFullscreen;
 
   const safeEditingBookIndex = clampBookIndex(profileForm.editingBookIndex);
+  const safeEditingTbrBookIndex = Math.max(0, Math.min(profileForm.editingTbrBookIndex, BOOK_SLOT_COUNT - 1));
+  const editingTbrBook = profileForm.tbrBooks[safeEditingTbrBookIndex] ?? { title: '', author: '', imageData: '', reason: '' };
   const recommendationSourceBookOptions = BOOK_SLOT_OPTIONS.filter((slot) => Boolean(profileForm.books[slot.index]?.title.trim()));
   const activeRecommendationSourceBookIndex = recommendationSourceBookOptions.some((slot) => slot.index === recommendationSourceBookIndex)
     ? recommendationSourceBookIndex
@@ -3648,10 +3703,14 @@ function App() {
     const recommendations = storedRecommendations
       .map((recommendation, index) => ({ ...recommendation, listIndex: index + 1 }))
       .filter((recommendation) => recommendation.title.trim());
+    const tbrBooks = normalizeIncomingTbrBooks(reader.tbrBooks).filter((book) => book.title.trim());
+    const safeTbrPopupIndex = tbrBooks.length ? ((tbrPopupIndex % tbrBooks.length) + tbrBooks.length) % tbrBooks.length : 0;
+    const tbrBookForPopup = tbrBooks[safeTbrPopupIndex];
     const hasRecommendations = recommendations.length > 0;
+    const hasTbrBooks = tbrBooks.length > 0;
     const safeRecommendationPopupIndex = Math.max(0, Math.min(recommendationPopupIndex, recommendations.length - 1));
     const recommendationForPopup = recommendations[safeRecommendationPopupIndex];
-    const hasAboutMe = Boolean(reader.aboutMeBio?.trim() || aboutMeLink || hasReadingStatus || hasRecommendations);
+    const hasAboutMe = Boolean(reader.aboutMeBio?.trim() || aboutMeLink || hasReadingStatus || hasRecommendations || hasTbrBooks);
     const isAboutMeOpen = aboutMePopupUsername === reader.username;
     const betweenBooksActive = !hasDisplayedBook || safeBookIndex === BETWEEN_BOOKS_INDEX
       || (typeof currentBookDetails?.title === 'string' && currentBookDetails.title.trim().toLowerCase() === BETWEEN_BOOKS_TITLE.toLowerCase());
@@ -3769,6 +3828,10 @@ function App() {
                   onClick={() => {
                     const closing = isAboutMeOpen;
                     setAboutMePopupUsername(closing ? null : reader.username);
+                    if (closing) {
+                      setRecommendationPopupUsername(null);
+                      setTbrPopupUsername(null);
+                    }
                   }}
                 >
                   {isAboutMeOpen ? 'Book info' : 'About me'}
@@ -3794,6 +3857,8 @@ function App() {
                     aria-label="Close About me"
                     onClick={() => {
                       setAboutMePopupUsername(null);
+                      setRecommendationPopupUsername(null);
+                      setTbrPopupUsername(null);
                     }}
                   >
                     ×
@@ -3808,10 +3873,29 @@ function App() {
                     <span className="reading-goal-progress-label">{readingProgress}%</span>
                   </div>
                 )}
-                {hasRecommendations && (
-                  <div className="reader-recommendations">
-                    <strong className="reader-recommendations-heading">Book Recs ({recommendations.length})</strong>
-                    {recommendationForPopup && (
+                {(hasRecommendations || hasTbrBooks) && (
+                  <div className="reader-popup-books">
+                    <div className="reader-popup-list-controls">
+                      {hasTbrBooks && (
+                        <button type="button" className={`reader-recommendations-heading${tbrPopupUsername === reader.username ? ' reader-list-toggle-active' : ''}`} aria-expanded={tbrPopupUsername === reader.username} onClick={() => {
+                          const opening = tbrPopupUsername !== reader.username;
+                          setTbrPopupUsername(opening ? reader.username : null);
+                          if (opening) setRecommendationPopupUsername(null);
+                        }}>
+                          TBR ({tbrBooks.length})
+                        </button>
+                      )}
+                      {hasRecommendations && (
+                        <button type="button" className={`reader-recommendations-heading${recommendationPopupUsername === reader.username ? ' reader-list-toggle-active' : ''}`} aria-expanded={recommendationPopupUsername === reader.username} onClick={() => {
+                          const opening = recommendationPopupUsername !== reader.username;
+                          setRecommendationPopupUsername(opening ? reader.username : null);
+                          if (opening) setTbrPopupUsername(null);
+                        }}>
+                          Recs ({recommendations.length})
+                        </button>
+                      )}
+                    </div>
+                    {recommendationPopupUsername === reader.username && recommendationForPopup && (
                       <div className="reader-recommendations-viewer" role="region" aria-label={`${reader.username}'s book recommendations`}>
                         <div className="reader-recommendations-navigation">
                           <button type="button" className="tooltip-book-nav-button" aria-label="Previous recommendation" title="Previous recommendation" onClick={() => setRecommendationPopupIndex((index) => (index - 1 + recommendations.length) % recommendations.length)}>‹</button>
@@ -3824,6 +3908,27 @@ function App() {
                         {recommendationForPopup.length && <span className="reader-recommendation-length">{recommendationForPopup.length} pages</span>}
                         {recommendationForPopup.rating > 0 && <div className="reader-recommendation-rating">{renderRatingStars(recommendationForPopup.rating)}</div>}
                         {recommendationForPopup.bookReview.trim() && <p className="reader-recommendation-review">{recommendationForPopup.bookReview}</p>}
+                      </div>
+                    )}
+                    {tbrPopupUsername === reader.username && (
+                      <div className="reader-tbr-viewer" role="region" aria-label={`${reader.username}'s to-be-read books`}>
+                        {tbrBookForPopup && (
+                          <>
+                            <div className="reader-recommendations-navigation">
+                              <button type="button" className="tooltip-book-nav-button" aria-label="Previous TBR book" title="Previous TBR book" onClick={() => setTbrPopupIndex((index) => (index - 1 + tbrBooks.length) % tbrBooks.length)}>‹</button>
+                              <span aria-live="polite">{safeTbrPopupIndex + 1} / {tbrBooks.length}</span>
+                              <button type="button" className="tooltip-book-nav-button" aria-label="Next TBR book" title="Next TBR book" onClick={() => setTbrPopupIndex((index) => (index + 1) % tbrBooks.length)}>›</button>
+                            </div>
+                            <article className="reader-tbr-book">
+                              {tbrBookForPopup.imageData && <img className="reader-tbr-cover" src={tbrBookForPopup.imageData} alt={`Cover of ${tbrBookForPopup.title}`} />}
+                              <div className="reader-tbr-book-details">
+                                <strong>{tbrBookForPopup.title}</strong>
+                                {tbrBookForPopup.author && <span>{tbrBookForPopup.author}</span>}
+                                {tbrBookForPopup.reason && <p>{tbrBookForPopup.reason}</p>}
+                              </div>
+                            </article>
+                          </>
+                        )}
                       </div>
                     )}
                   </div>
@@ -3879,6 +3984,34 @@ function App() {
       }));
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Unable to upload book cover.');
+    }
+  };
+
+  const handleTbrCoverUpload = async (event: React.ChangeEvent<HTMLInputElement>, bookIndex: number) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setError('Please choose an image file for the TBR book cover.');
+      return;
+    }
+
+    const sessionVersion = sessionVersionRef.current;
+    try {
+      const imageData = await resizeImageDataUrl(file, {
+        targetWidth: 360,
+        targetHeight: 480,
+        outputType: 'image/jpeg',
+        quality: 0.85,
+        padToBounds: false,
+      });
+      if (sessionVersion !== sessionVersionRef.current) return;
+      setProfileForm((current) => ({
+        ...current,
+        tbrBooks: current.tbrBooks.map((book, index) => index === bookIndex ? { ...book, imageData } : book),
+      }));
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Unable to upload TBR book cover.');
     }
   };
 
@@ -4914,6 +5047,116 @@ function App() {
                       disabled={loading}
                     >
                       {loading ? 'Updating…' : 'Update'}
+                    </button>
+                  </div>
+                </div>
+                <div className="profile-field profile-field-divider">
+                  <div className="simple-divider" aria-hidden="true" />
+                  <label>To Be Read (TBR)</label>
+                  <div className="book-slot-tabs tbr-slot-tabs" role="tablist" aria-label="TBR book slots">
+                    {Array.from({ length: BOOK_SLOT_COUNT }, (_unused, index) => (
+                      <button
+                        key={`tbr-slot-${index}`}
+                        type="button"
+                        role="tab"
+                        aria-selected={safeEditingTbrBookIndex === index}
+                        className={`book-slot-tab ${safeEditingTbrBookIndex === index ? 'book-slot-tab-active' : ''}`}
+                        onClick={() => setProfileForm((current) => ({ ...current, editingTbrBookIndex: index }))}
+                      >
+                        Book {index + 1}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="profile-section-card">
+                  <p className="progress-hint">Keep up to four books you plan to read next.</p>
+                  <div className="book-editor-box">
+                    <div className="book-editor-title">TBR Book {safeEditingTbrBookIndex + 1}</div>
+                    <div className="profile-field">
+                      <label htmlFor="tbrBookTitle">Book title</label>
+                      <input
+                        id="tbrBookTitle"
+                        maxLength={200}
+                        value={editingTbrBook.title}
+                        onChange={(event) => {
+                          const title = event.target.value;
+                          setProfileForm((current) => ({
+                            ...current,
+                            tbrBooks: current.tbrBooks.map((book, index) => index === safeEditingTbrBookIndex ? { ...book, title } : book),
+                          }));
+                        }}
+                      />
+                    </div>
+                    <div className="profile-field">
+                      <label htmlFor="tbrBookAuthor">Author</label>
+                      <input
+                        id="tbrBookAuthor"
+                        maxLength={120}
+                        value={editingTbrBook.author}
+                        onChange={(event) => {
+                          const author = event.target.value;
+                          setProfileForm((current) => ({
+                            ...current,
+                            tbrBooks: current.tbrBooks.map((book, index) => index === safeEditingTbrBookIndex ? { ...book, author } : book),
+                          }));
+                        }}
+                      />
+                    </div>
+                    <div className="profile-field book-cover-field">
+                      <div className="book-cover-editor">
+                        <div className="book-cover-heading-row">
+                          <label htmlFor="tbrBookCoverUpload">Book cover</label>
+                          <label className="bulletin-image-upload-button book-cover-upload-button" htmlFor="tbrBookCoverUpload">
+                            {editingTbrBook.imageData ? 'Update image' : 'Add image'}
+                          </label>
+                          <input
+                            id="tbrBookCoverUpload"
+                            className="bulletin-image-upload-input"
+                            type="file"
+                            accept="image/*"
+                            onChange={(event) => void handleTbrCoverUpload(event, safeEditingTbrBookIndex)}
+                          />
+                        </div>
+                        {editingTbrBook.imageData && (
+                          <div className="book-cover-preview-row">
+                            <img className="book-cover-preview" src={editingTbrBook.imageData} alt={`Cover of ${editingTbrBook.title || 'TBR book'}`} />
+                            <button
+                              type="button"
+                              className="bulletin-delete-button book-cover-remove-button"
+                              aria-label="Remove TBR book cover image"
+                              title="Remove TBR book cover image"
+                              onClick={() => setProfileForm((current) => ({
+                                ...current,
+                                tbrBooks: current.tbrBooks.map((book, index) => index === safeEditingTbrBookIndex ? { ...book, imageData: '' } : book),
+                              }))}
+                            >
+                              <span aria-hidden="true">🗑️</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div className="profile-field book-feeling-field">
+                      <label htmlFor="tbrBookReason">Reason on my TBR</label>
+                      <input
+                        id="tbrBookReason"
+                        type="text"
+                        maxLength={160}
+                        value={editingTbrBook.reason}
+                        placeholder="Why I want to read this book"
+                        onChange={(event) => {
+                          const reason = event.target.value.replace(/[\r\n]+/g, ' ').slice(0, 160);
+                          setProfileForm((current) => ({
+                            ...current,
+                            tbrBooks: current.tbrBooks.map((book, index) => index === safeEditingTbrBookIndex ? { ...book, reason } : book),
+                          }));
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <div className="profile-section-action-row">
+                    <button type="button" className="secondary profile-partial-save-button" onClick={() => void saveTbrBooks()} disabled={loading}>
+                      {loading ? 'Updating…' : 'Update TBR'}
                     </button>
                   </div>
                 </div>

@@ -160,6 +160,7 @@
 .reader-page-section-heading h2 span { color: var(--reader-accent); font-family: 'Avenir Next', 'Trebuchet MS', sans-serif; font-size: 0.45em; vertical-align: middle; }
 
 .reader-page-book-grid,
+.reader-page-tbr-grid,
 .reader-page-recommendation-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -167,6 +168,7 @@
 }
 
 .reader-page-book,
+.reader-page-tbr-book,
 .reader-page-recommendation {
   display: flex;
   gap: 20px;
@@ -189,12 +191,15 @@
 }
 
 .reader-page-book-info,
+.reader-page-tbr-info,
 .reader-page-recommendation-info { min-width: 0; flex: 1; }
 .reader-page-format { color: var(--reader-accent); font-family: 'Avenir Next', 'Trebuchet MS', sans-serif; font-size: 0.69rem; font-weight: 800; text-transform: uppercase; }
 .reader-page-recommendation-index { display: block; margin-bottom: 4px; color: var(--reader-accent); font-family: 'Avenir Next', 'Trebuchet MS', sans-serif; font-size: 0.72rem; font-weight: 800; }
 .reader-page-book h3,
+.reader-page-tbr-book h3,
 .reader-page-recommendation h3 { margin: 7px 0 4px; font-size: 1.35rem; line-height: 1.15; overflow-wrap: anywhere; }
 .reader-page-author { margin: 0; color: var(--reader-muted); font-size: 0.95rem; }
+.reader-page-tbr-reason { margin: 12px 0 0; color: #475b54; font-size: 0.94rem; line-height: 1.5; white-space: pre-line; }
 
 .reader-page-progress { margin-top: 23px; font-family: 'Avenir Next', 'Trebuchet MS', sans-serif; }
 .reader-page-progress-label { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 7px; color: var(--reader-muted); font-size: 0.75rem; }
@@ -282,6 +287,7 @@
   }
   .reader-page-yearly { margin-top: 20px; }
   .reader-page-book-grid,
+  .reader-page-tbr-grid,
   .reader-page-recommendation-grid { grid-template-columns: 1fr; }
   .reader-page-section { padding: 44px 20px 48px; }
   .reader-page-identity h1 { font-size: 3.2rem; }
@@ -299,6 +305,7 @@
   .reader-page-about { padding-top: 16px; }
   .reader-page-book,
   .reader-page-recommendation { gap: 14px; padding: 13px; }
+  .reader-page-tbr-book { gap: 14px; padding: 13px; }
   .reader-page-cover { flex-basis: 82px; width: 82px; height: 123px; }
   .reader-page-recommendation { grid-template-columns: 82px minmax(0, 1fr); }
   .reader-page-book h3,

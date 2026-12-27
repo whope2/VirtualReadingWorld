@@ -2,6 +2,11 @@
 
 This project uses Semantic Versioning. Update `VERSION` and add an entry here before each cloud release.
 
+## 0.1.34 - 2026-12-27
+
+- Add persistent four-slot To Be Read books with title, author, cover, and reason fields.
+- Add expandable TBR navigation in scene tooltips and a TBR section on public reader pages.
+
 ## 0.1.33 - 2026-12-26
 
 - Remove decorative quotation marks from reviews on personal pages.
