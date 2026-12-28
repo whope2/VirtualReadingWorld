@@ -1011,6 +1011,7 @@ function App() {
   const [isRecentStatusListOpen, setIsRecentStatusListOpen] = useState(false);
   const [scenePreview, setScenePreview] = useState('ocean-beach');
   const [isScenePickerOpen, setIsScenePickerOpen] = useState(false);
+  const [tbrTransferTargetIndex, setTbrTransferTargetIndex] = useState(0);
   const [avatarIconDraft, setAvatarIconDraft] = useState('📚');
   const [avatarImageData, setAvatarImageData] = useState('');
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
@@ -1078,6 +1079,7 @@ function App() {
   const [isSceneImmersive, setIsSceneImmersive] = useState(false);
   const [isSceneNativeFullscreen, setIsSceneNativeFullscreen] = useState(false);
   const sceneRef = useRef<HTMLDivElement>(null);
+  const currentBookEditorRef = useRef<HTMLDivElement>(null);
   const sceneSizeRef = useRef<{ width: number; height: number } | null>(null);
   const sceneSaveTimerRef = useRef<number | null>(null);
   const scenePanStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -2833,6 +2835,31 @@ function App() {
   const safeEditingBookIndex = clampBookIndex(profileForm.editingBookIndex);
   const safeEditingTbrBookIndex = Math.max(0, Math.min(profileForm.editingTbrBookIndex, BOOK_SLOT_COUNT - 1));
   const editingTbrBook = profileForm.tbrBooks[safeEditingTbrBookIndex] ?? { title: '', author: '', imageData: '', length: '', reason: '' };
+  const transferTbrToCurrentBook = () => {
+    if (!editingTbrBook.title.trim()) return;
+    const totalPages = normalizeRecommendationLength(editingTbrBook.length);
+    setProfileForm((current) => ({
+      ...current,
+      editingBookIndex: tbrTransferTargetIndex,
+      books: current.books.map((book, index) => index === tbrTransferTargetIndex
+        ? {
+          ...book,
+          title: editingTbrBook.title,
+          author: editingTbrBook.author,
+          imageData: editingTbrBook.imageData,
+          currentProgress: '0',
+          totalProgress: totalPages,
+          currentRating: 0,
+          format: 'physical',
+          feeling: '',
+        }
+        : book),
+    }));
+    window.requestAnimationFrame(() => {
+      currentBookEditorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      window.requestAnimationFrame(() => document.getElementById('currentBook')?.focus({ preventScroll: true }));
+    });
+  };
   const recommendationSourceBookOptions = BOOK_SLOT_OPTIONS.filter((slot) => Boolean(profileForm.books[slot.index]?.title.trim()));
   const activeRecommendationSourceBookIndex = recommendationSourceBookOptions.some((slot) => slot.index === recommendationSourceBookIndex)
     ? recommendationSourceBookIndex
@@ -4924,7 +4951,7 @@ function App() {
                     </button>
                   </div>
                 </div>
-                <div className="profile-section-card">
+                <div className="profile-section-card" ref={currentBookEditorRef}>
                   <p className="progress-hint">The selected editing slot is the current book shown in scene after save.</p>
                   <div className="book-editor-box">
                     <div className="book-editor-title">{isEditingBetweenBooks ? BETWEEN_BOOKS_TITLE : currentBookSlotLabels[safeEditingBookIndex] || `Book ${safeEditingBookIndex + 1}`}</div>
@@ -5317,10 +5344,36 @@ function App() {
                       />
                     </div>
                   </div>
-                  <div className="profile-section-action-row">
-                    <button type="button" className="secondary profile-partial-save-button" onClick={() => void saveTbrBooks()} disabled={loading}>
-                      {loading ? 'Updating…' : 'Update TBR'}
-                    </button>
+                  <div className="profile-section-action-row tbr-section-action-row">
+                    <div className="tbr-transfer-top-row">
+                      <div className="tbr-transfer-controls">
+                        <label htmlFor="tbrTransferTarget">To</label>
+                        <select
+                          id="tbrTransferTarget"
+                          className="tbr-transfer-slot-select"
+                          value={tbrTransferTargetIndex}
+                          onChange={(event) => setTbrTransferTargetIndex(Number(event.target.value))}
+                          aria-describedby="tbrTransferCaption"
+                        >
+                          {BOOK_SLOT_OPTIONS.map((slot) => (
+                            <option key={`tbr-transfer-target-${slot.index}`} value={slot.index}>{slot.label}</option>
+                          ))}
+                        </select>
+                      <button
+                        type="button"
+                        className="secondary profile-partial-save-button tbr-transfer-button"
+                        onClick={transferTbrToCurrentBook}
+                        disabled={loading || !editingTbrBook.title.trim()}
+                        title={editingTbrBook.title.trim() ? 'Transfer this TBR book to the selected current read slot' : 'Add a title to this TBR book before transferring'}
+                      >
+                        Transfer
+                      </button>
+                      </div>
+                      <button type="button" className="secondary profile-partial-save-button" onClick={() => void saveTbrBooks()} disabled={loading}>
+                        {loading ? 'Updating…' : 'Update TBR'}
+                      </button>
+                    </div>
+                    <span id="tbrTransferCaption" className="tbr-transfer-caption">One of your four current book slots</span>
                   </div>
                 </div>
                 <button type="submit" className="profile-save-button" disabled={loading}>

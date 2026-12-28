@@ -3037,6 +3037,75 @@ header .app-tagline {
   margin-top: 4px;
 }
 
+.tbr-section-action-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.tbr-transfer-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tbr-transfer-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tbr-transfer-controls label {
+  margin: 0;
+  color: #53627a;
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.tbr-transfer-slot-select {
+  width: auto;
+  min-width: 82px;
+  height: 34px;
+  padding: 5px 8px;
+  border: 1px solid rgba(29, 41, 63, 0.16);
+  border-radius: 8px;
+  background: #f8f9fb;
+  color: #1d293f;
+  font-size: 0.8rem;
+}
+
+.tbr-transfer-caption {
+  align-self: flex-start;
+  color: #64748b;
+  font-size: 0.68rem;
+  line-height: 1.2;
+}
+
+@media (max-width: 480px) {
+  .tbr-transfer-top-row {
+    align-items: center;
+    gap: 4px;
+  }
+
+  .tbr-transfer-controls {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+
+  .tbr-transfer-slot-select {
+    min-width: 68px;
+  }
+
+  .tbr-transfer-top-row > .profile-partial-save-button,
+  .tbr-transfer-button {
+    min-width: 70px;
+    padding-right: 8px;
+    padding-left: 8px;
+  }
+}
+
 button[type='submit'] {
   margin-top: 8px;
 }

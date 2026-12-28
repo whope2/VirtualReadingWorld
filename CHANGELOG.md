@@ -2,6 +2,10 @@
 
 This project uses Semantic Versioning. Update `VERSION` and add an entry here before each cloud release.
 
+## 0.1.36 - 2026-12-27
+
+- Transfer TBR book details into a selected current-read slot and improve the transfer controls on mobile.
+
 ## 0.1.34 - 2026-12-27
 
 - Add persistent four-slot To Be Read books with title, author, cover, and reason fields.
