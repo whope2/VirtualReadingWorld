@@ -668,6 +668,9 @@ function normalizeLoginTime(value) {
     }
     return parsed;
 }
+function removedSessionStorageKey(username) {
+    return `vwr-removed:${username.trim().toLocaleLowerCase('en-US')}`;
+}
 function formatReadingDuration(loginTimeUtc, nowUtc) {
     const safeLoginTimeUtc = normalizeLoginTime(loginTimeUtc);
     if (!safeLoginTimeUtc) {
@@ -854,7 +857,7 @@ function App() {
             setLoginMode(storedMode);
         }
         if (storedName) {
-            const removedSessionKey = `vwr-removed:${storedName}`;
+            const removedSessionKey = removedSessionStorageKey(storedName);
             if (typeof window !== 'undefined' && window.localStorage.getItem(removedSessionKey) === '1') {
                 setUsername('');
                 setProfile(null);
@@ -1205,7 +1208,7 @@ function App() {
         if (!profile || profile.isObserver) {
             return;
         }
-        const removedSessionKey = `vwr-removed:${profile.username}`;
+        const removedSessionKey = removedSessionStorageKey(profile.username);
         if (typeof window !== 'undefined' && window.localStorage.getItem(removedSessionKey) === '1') {
             setProfile(null);
             setHoveredReaderUsername(null);
@@ -1889,7 +1892,7 @@ function App() {
         if (currentProfile.isObserver) {
             return null;
         }
-        const removedSessionKey = `vwr-removed:${currentProfile.username}`;
+        const removedSessionKey = removedSessionStorageKey(currentProfile.username);
         if (typeof window !== 'undefined' && window.localStorage.getItem(removedSessionKey) === '1') {
             setProfile(null);
             setHoveredReaderUsername(null);
@@ -2289,49 +2292,65 @@ function App() {
         sessionVersionRef.current += 1;
         pollVersionRef.current += 1;
         suppressProfileStateRef.current = true;
-        profileRef.current = null;
-        setOtherReaders((current) => current.filter((reader) => reader.username !== leavingProfile.username));
-        setProfile(null);
-        setHoveredReaderUsername(null);
-        setUsername('');
         setError('');
-        localStorage.removeItem('vwr-username');
-        localStorage.removeItem('vwr-login-mode');
-        localStorage.removeItem('vwr-avatar-position');
-        if (typeof window !== 'undefined') {
-            window.localStorage.setItem(`vwr-removed:${leavingProfile.username}`, '1');
+        setLoading(true);
+        try {
+            const saveResponse = await fetch(apiUrl(`/api/profile/${encodeURIComponent(leavingProfile.username)}?ts=${Date.now()}`), {
+                method: 'PUT',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                    books: normalizedBooks,
+                    currentBookIndex: safeCurrentBookIndex,
+                    currentBook: safeCurrentBookIndex === BETWEEN_BOOKS_INDEX ? BETWEEN_BOOKS_TITLE : selectedBook?.title ?? leavingProfile.currentBook,
+                    currentAuthor: safeCurrentBookIndex === BETWEEN_BOOKS_INDEX ? '' : selectedBook?.author ?? leavingProfile.currentAuthor,
+                    currentPage: safeCurrentBookIndex === BETWEEN_BOOKS_INDEX ? 0 : selectedBook?.currentProgress ?? leavingProfile.currentPage,
+                    totalPageCount: safeCurrentBookIndex === BETWEEN_BOOKS_INDEX ? 0 : selectedBook?.totalProgress ?? leavingProfile.totalPageCount,
+                    progressMode: safeCurrentBookIndex === BETWEEN_BOOKS_INDEX ? 'pages' : selectedBook?.progressMode ?? leavingProfile.progressMode,
+                    favoriteAuthors,
+                    status: nextStatus,
+                    aboutMeBio: profileForm.aboutMeBio.trim().slice(0, 280),
+                    aboutMeLink: profileForm.aboutMeLink.trim().slice(0, 500),
+                    booksRead: profileForm.booksRead === '' ? null : Number(profileForm.booksRead),
+                    readingGoal: profileForm.readingGoal === '' ? null : Number(profileForm.readingGoal),
+                    backgroundScene: profileForm.backgroundScene || leavingProfile.backgroundScene || 'ocean-beach',
+                    avatarIcon: leavingProfile.avatarIcon,
+                }),
+            });
+            if (!saveResponse.ok) {
+                throw new Error('Unable to save your profile before leaving. Please try again.');
+            }
+            const deactivateResponse = await fetch(apiUrl(`/api/profile/${encodeURIComponent(leavingProfile.username)}/deactivate?ts=${Date.now()}`), {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: '{}',
+            });
+            if (!deactivateResponse.ok) {
+                throw new Error('Unable to finish leaving the world. Please try again.');
+            }
+            suppressProfileStateRef.current = false;
+            profileRef.current = null;
+            setOtherReaders((current) => current.filter((reader) => reader.username !== leavingProfile.username));
+            setProfile(null);
+            setHoveredReaderUsername(null);
+            setUsername('');
+            localStorage.removeItem('vwr-username');
+            localStorage.removeItem('vwr-login-mode');
+            localStorage.removeItem('vwr-avatar-position');
+            if (typeof window !== 'undefined') {
+                window.localStorage.setItem(removedSessionStorageKey(leavingProfile.username), '1');
+            }
         }
-        void fetch(apiUrl(`/api/profile/${encodeURIComponent(leavingProfile.username)}?ts=${Date.now()}`), {
-            method: 'PUT',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-                books: normalizedBooks,
-                currentBookIndex: safeCurrentBookIndex,
-                currentBook: safeCurrentBookIndex === BETWEEN_BOOKS_INDEX ? BETWEEN_BOOKS_TITLE : selectedBook?.title ?? leavingProfile.currentBook,
-                currentAuthor: safeCurrentBookIndex === BETWEEN_BOOKS_INDEX ? '' : selectedBook?.author ?? leavingProfile.currentAuthor,
-                currentPage: safeCurrentBookIndex === BETWEEN_BOOKS_INDEX ? 0 : selectedBook?.currentProgress ?? leavingProfile.currentPage,
-                totalPageCount: safeCurrentBookIndex === BETWEEN_BOOKS_INDEX ? 0 : selectedBook?.totalProgress ?? leavingProfile.totalPageCount,
-                progressMode: safeCurrentBookIndex === BETWEEN_BOOKS_INDEX ? 'pages' : selectedBook?.progressMode ?? leavingProfile.progressMode,
-                favoriteAuthors,
-                status: nextStatus,
-                aboutMeBio: profileForm.aboutMeBio.trim().slice(0, 280),
-                aboutMeLink: profileForm.aboutMeLink.trim().slice(0, 500),
-                booksRead: profileForm.booksRead === '' ? null : Number(profileForm.booksRead),
-                readingGoal: profileForm.readingGoal === '' ? null : Number(profileForm.readingGoal),
-                backgroundScene: profileForm.backgroundScene || leavingProfile.backgroundScene || 'ocean-beach',
-                avatarIcon: leavingProfile.avatarIcon,
-            }),
-        })
-            .then(() => fetch(apiUrl(`/api/profile/${encodeURIComponent(leavingProfile.username)}/deactivate?ts=${Date.now()}`), {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: '{}',
-        }))
-            .catch(() => undefined);
+        catch (error) {
+            suppressProfileStateRef.current = false;
+            setError(error instanceof Error ? error.message : 'Unable to leave the world. Please try again.');
+        }
+        finally {
+            setLoading(false);
+        }
     };
     const handleSubmit = async (event) => {
         event.preventDefault();
@@ -2342,7 +2361,7 @@ function App() {
         }
         setLoading(true);
         if (typeof window !== 'undefined') {
-            window.localStorage.removeItem(`vwr-removed:${trimmed}`);
+            window.localStorage.removeItem(removedSessionStorageKey(trimmed));
         }
         localStorage.setItem('vwr-username', trimmed);
         localStorage.setItem('vwr-login-mode', 'reader');
@@ -3397,7 +3416,7 @@ function App() {
                                             setRecommendationPopupUsername(null);
                                             setTbrPopupUsername(null);
                                         }
-                                    }, children: isAboutMeOpen ? 'Book info' : 'About me' })), !profile.isObserver && reader.username !== profile.username && (_jsx("button", { type: "button", className: "tooltip-chat-button", onClick: (event) => startChatAbout(event, reader, betweenBooksActive ? '' : currentBookDetails?.title ?? ''), children: "\uD83D\uDCAC Chat" }))] }), hasAboutMe && isAboutMeOpen && (_jsxs("div", { className: "about-me-popup", role: "dialog", "aria-label": `${reader.username}'s About me`, children: [_jsxs("div", { className: "about-me-popup-header", children: [_jsxs("strong", { children: ["About ", reader.username] }), _jsx("button", { type: "button", className: "about-me-popup-close", "aria-label": "Close About me", onClick: () => {
+                                    }, children: isAboutMeOpen ? 'Book info' : 'About me' })), !profile.isObserver && reader.username !== profile.username && (_jsx("button", { type: "button", className: "tooltip-chat-button tooltip-book-chat-button", onClick: (event) => startChatAbout(event, reader, currentBookDetails?.title ?? ''), disabled: betweenBooksActive || !currentBookDetails?.title.trim(), "aria-label": `Chat about ${currentBookDetails?.title || 'this current book'}`, title: `Chat about ${currentBookDetails?.title || 'this current book'}`, children: "\uD83D\uDCAC" }))] }), hasAboutMe && isAboutMeOpen && (_jsxs("div", { className: "about-me-popup", role: "dialog", "aria-label": `${reader.username}'s About me`, children: [_jsxs("div", { className: "about-me-popup-header", children: [_jsxs("strong", { children: ["About ", reader.username] }), _jsx("button", { type: "button", className: "about-me-popup-close", "aria-label": "Close About me", onClick: () => {
                                                 setAboutMePopupUsername(null);
                                                 setRecommendationPopupUsername(null);
                                                 setTbrPopupUsername(null);
@@ -3411,7 +3430,7 @@ function App() {
                                                         setRecommendationPopupUsername(opening ? reader.username : null);
                                                         if (opening)
                                                             setTbrPopupUsername(null);
-                                                    }, children: ["Recs (", recommendations.length, ")"] }))] }), recommendationPopupUsername === reader.username && recommendationForPopup && (_jsxs("div", { className: "reader-recommendations-viewer", role: "region", "aria-label": `${reader.username}'s book recommendations`, children: [_jsxs("div", { className: "reader-recommendations-navigation", children: [_jsx("button", { type: "button", className: "tooltip-book-nav-button", "aria-label": "Previous recommendation", title: "Previous recommendation", onClick: () => setRecommendationPopupIndex((index) => (index - 1 + recommendations.length) % recommendations.length), children: "\u2039" }), _jsxs("span", { "aria-live": "polite", children: [recommendationForPopup.listIndex, " / ", storedRecommendations.length] }), _jsx("button", { type: "button", className: "tooltip-book-nav-button", "aria-label": "Next recommendation", title: "Next recommendation", onClick: () => setRecommendationPopupIndex((index) => (index + 1) % recommendations.length), children: "\u203A" })] }), recommendationForPopup.imageData && _jsx("img", { className: "reader-recommendation-cover", src: recommendationForPopup.imageData, alt: `Cover of ${recommendationForPopup.title || 'recommended book'}` }), _jsx("strong", { className: "reader-recommendation-title", children: recommendationForPopup.title || 'Untitled book' }), recommendationForPopup.author && _jsx("span", { className: "reader-recommendation-author", children: recommendationForPopup.author }), recommendationForPopup.length && _jsxs("span", { className: "reader-recommendation-length", children: [recommendationForPopup.length, " pages"] }), recommendationForPopup.rating > 0 && _jsx("div", { className: "reader-recommendation-rating", children: renderRatingStars(recommendationForPopup.rating) }), recommendationForPopup.bookReview.trim() && _jsx("p", { className: "reader-recommendation-review", children: recommendationForPopup.bookReview })] })), tbrPopupUsername === reader.username && (_jsx("div", { className: "reader-tbr-viewer", role: "region", "aria-label": `${reader.username}'s to-be-read books`, children: tbrBookForPopup && (_jsxs(_Fragment, { children: [_jsxs("div", { className: "reader-recommendations-navigation", children: [_jsx("button", { type: "button", className: "tooltip-book-nav-button", "aria-label": "Previous TBR book", title: "Previous TBR book", onClick: () => setTbrPopupIndex((index) => (index - 1 + tbrBooks.length) % tbrBooks.length), children: "\u2039" }), _jsxs("span", { "aria-live": "polite", children: [safeTbrPopupIndex + 1, " / ", tbrBooks.length] }), _jsx("button", { type: "button", className: "tooltip-book-nav-button", "aria-label": "Next TBR book", title: "Next TBR book", onClick: () => setTbrPopupIndex((index) => (index + 1) % tbrBooks.length), children: "\u203A" })] }), _jsxs("article", { className: "reader-tbr-book", children: [tbrBookForPopup.imageData && _jsx("img", { className: "reader-tbr-cover", src: tbrBookForPopup.imageData, alt: `Cover of ${tbrBookForPopup.title}` }), _jsxs("div", { className: "reader-tbr-book-details", children: [_jsx("strong", { children: tbrBookForPopup.title }), tbrBookForPopup.author && _jsx("span", { children: tbrBookForPopup.author }), tbrBookForPopup.length && _jsxs("span", { className: "reader-recommendation-length", children: [tbrBookForPopup.length, " pages"] }), tbrBookForPopup.reason && _jsx("p", { children: tbrBookForPopup.reason })] })] })] })) }))] }))] }))] }))] }));
+                                                    }, children: ["Recs (", recommendations.length, ")"] }))] }), recommendationPopupUsername === reader.username && recommendationForPopup && (_jsxs("div", { className: "reader-recommendations-viewer", role: "region", "aria-label": `${reader.username}'s book recommendations`, children: [_jsxs("div", { className: "reader-recommendations-navigation", children: [_jsx("button", { type: "button", className: "tooltip-book-nav-button", "aria-label": "Previous recommendation", title: "Previous recommendation", onClick: () => setRecommendationPopupIndex((index) => (index - 1 + recommendations.length) % recommendations.length), children: "\u2039" }), _jsxs("span", { "aria-live": "polite", children: [recommendationForPopup.listIndex, " / ", storedRecommendations.length] }), _jsx("button", { type: "button", className: "tooltip-book-nav-button", "aria-label": "Next recommendation", title: "Next recommendation", onClick: () => setRecommendationPopupIndex((index) => (index + 1) % recommendations.length), children: "\u203A" })] }), recommendationForPopup.imageData && _jsx("img", { className: "reader-recommendation-cover", src: recommendationForPopup.imageData, alt: `Cover of ${recommendationForPopup.title || 'recommended book'}` }), _jsx("strong", { className: "reader-recommendation-title", children: recommendationForPopup.title || 'Untitled book' }), recommendationForPopup.author && _jsx("span", { className: "reader-recommendation-author", children: recommendationForPopup.author }), recommendationForPopup.length && _jsxs("span", { className: "reader-recommendation-length", children: [recommendationForPopup.length, " pages"] }), recommendationForPopup.rating > 0 && _jsx("div", { className: "reader-recommendation-rating", children: renderRatingStars(recommendationForPopup.rating) }), recommendationForPopup.bookReview.trim() && _jsx("p", { className: "reader-recommendation-review", children: recommendationForPopup.bookReview }), !profile.isObserver && reader.username !== profile.username && (_jsx("div", { className: "reader-book-chat-footer", children: _jsx("button", { type: "button", className: "tooltip-chat-button tooltip-book-chat-button", onClick: (event) => startChatAbout(event, reader, recommendationForPopup.title), "aria-label": `Chat about ${recommendationForPopup.title}`, title: `Chat about ${recommendationForPopup.title}`, children: "\uD83D\uDCAC" }) }))] })), tbrPopupUsername === reader.username && (_jsx("div", { className: "reader-tbr-viewer", role: "region", "aria-label": `${reader.username}'s to-be-read books`, children: tbrBookForPopup && (_jsxs(_Fragment, { children: [_jsxs("div", { className: "reader-recommendations-navigation", children: [_jsx("button", { type: "button", className: "tooltip-book-nav-button", "aria-label": "Previous TBR book", title: "Previous TBR book", onClick: () => setTbrPopupIndex((index) => (index - 1 + tbrBooks.length) % tbrBooks.length), children: "\u2039" }), _jsxs("span", { "aria-live": "polite", children: [safeTbrPopupIndex + 1, " / ", tbrBooks.length] }), _jsx("button", { type: "button", className: "tooltip-book-nav-button", "aria-label": "Next TBR book", title: "Next TBR book", onClick: () => setTbrPopupIndex((index) => (index + 1) % tbrBooks.length), children: "\u203A" })] }), _jsxs("article", { className: "reader-tbr-book", children: [_jsxs("div", { className: "reader-tbr-book-main", children: [tbrBookForPopup.imageData && _jsx("img", { className: "reader-tbr-cover", src: tbrBookForPopup.imageData, alt: `Cover of ${tbrBookForPopup.title}` }), _jsxs("div", { className: "reader-tbr-book-details", children: [_jsx("strong", { children: tbrBookForPopup.title }), tbrBookForPopup.author && _jsx("span", { children: tbrBookForPopup.author })] })] }), tbrBookForPopup.length && _jsxs("span", { className: "reader-recommendation-length reader-tbr-book-length", children: [tbrBookForPopup.length, " pages"] }), tbrBookForPopup.reason && _jsx("p", { className: "reader-tbr-book-reason", children: tbrBookForPopup.reason }), !profile.isObserver && reader.username !== profile.username && (_jsx("div", { className: "reader-book-chat-footer", children: _jsx("button", { type: "button", className: "tooltip-chat-button tooltip-book-chat-button", onClick: (event) => startChatAbout(event, reader, tbrBookForPopup.title), "aria-label": `Chat about ${tbrBookForPopup.title}`, title: `Chat about ${tbrBookForPopup.title}`, children: "\uD83D\uDCAC" }) }))] })] })) }))] }))] }))] }))] }));
     };
     const handleAvatarUpload = async (event) => {
         const file = event.target.files?.[0];
@@ -4013,11 +4032,11 @@ function App() {
                                         })) }), _jsxs("form", { className: "bulletin-composer", onSubmit: submitBulletinPost, children: [_jsx("label", { htmlFor: "bulletinText", children: "Post to today's board" }), _jsx("textarea", { id: "bulletinText", value: bulletinDraft, onChange: (event) => setBulletinDraft(event.target.value), maxLength: 800, rows: 3, placeholder: "Share a reading update, quote, quick note, or pair it with one image..." }), _jsxs("div", { className: "bulletin-image-upload-row", children: [_jsx("label", { className: "bulletin-image-upload-button", htmlFor: "bulletinImageUpload", children: "Add image" }), _jsx("input", { id: "bulletinImageUpload", className: "bulletin-image-upload-input", type: "file", accept: "image/*", onChange: handleBulletinImageUpload }), bulletinImageDraft && (_jsx("button", { type: "button", className: "bulletin-image-remove-button", onClick: () => setBulletinImageDraft(''), children: "Remove image" }))] }), bulletinImageDraft && (_jsx("button", { type: "button", className: "bulletin-image-preview-card", onClick: () => setExpandedBulletinImage(bulletinImageDraft), "aria-label": "Open selected bulletin image", children: _jsx("img", { className: "bulletin-image-preview", src: bulletinImageDraft, alt: "Selected bulletin upload" }) })), _jsxs("div", { className: "bulletin-composer-actions", children: [_jsxs("span", { className: "bulletin-char-count", children: [bulletinDraft.trim().length, "/800"] }), _jsx("button", { type: "submit", disabled: isPostingBulletin || (!bulletinDraft.trim() && !bulletinImageDraft), children: isPostingBulletin ? 'Posting…' : 'Post' })] })] })] }))] }), expandedBulletinImage && (_jsx("div", { className: "bulletin-image-modal", role: "dialog", "aria-modal": "true", "aria-label": "Bulletin image viewer", onClick: () => setExpandedBulletinImage(null), children: _jsxs("div", { className: "bulletin-image-modal-dialog", onClick: (event) => event.stopPropagation(), children: [_jsx("button", { type: "button", className: "bulletin-image-modal-close", onClick: () => setExpandedBulletinImage(null), "aria-label": "Close bulletin image", children: "\u2715" }), _jsx("img", { className: "bulletin-image-modal-image", src: expandedBulletinImage, alt: "Expanded bulletin post" })] }) })), _jsxs("section", { className: `stats-card ${isStatsCollapsed ? 'stats-card-collapsed' : ''}`, "aria-label": "Daily statistics", children: [_jsxs("div", { className: "stats-card-header", children: [_jsx("h3", { children: "Statistics" }), _jsx("button", { type: "button", className: "profile-collapse-button", onClick: () => setIsStatsCollapsed((current) => !current), "aria-expanded": !isStatsCollapsed, "aria-controls": "statistics-panel-body", "aria-label": isStatsCollapsed ? 'Expand statistics' : 'Minimize statistics', title: isStatsCollapsed ? 'Expand statistics' : 'Minimize statistics', children: isStatsCollapsed ? '▢' : '—' })] }), !isStatsCollapsed && (_jsxs("div", { id: "statistics-panel-body", className: "stats-grid", children: [_jsxs("div", { className: "stats-item", children: [_jsx("span", { className: "stats-label", children: "Daily visits" }), _jsx("span", { className: "stats-value", children: dailyVisits })] }), _jsxs("div", { className: "stats-item", children: [_jsx("span", { className: "stats-label", children: "Daily users" }), _jsx("span", { className: "stats-value", children: dailyUsers })] }), _jsxs("div", { className: "stats-item", children: [_jsx("span", { className: "stats-label", children: "Reading time (all)" }), _jsx("span", { className: "stats-value", children: formatMinutesToDuration(totalReadingMinutes) })] }), _jsxs("div", { className: "stats-item", children: [_jsx("span", { className: "stats-label", children: "Active users" }), _jsxs("span", { className: "stats-value", children: [activeReaderCount, " / ", activeReaderLimit] })] }), _jsxs("div", { className: "stats-item", children: [_jsx("span", { className: "stats-label", children: "Observers" }), _jsx("span", { className: "stats-value", children: observerCount })] })] })), !isStatsCollapsed && !profile.isObserver && (_jsxs("div", { className: "stats-day-streak", children: [_jsx("span", { className: "stats-label", children: "Day streak" }), _jsxs("span", { className: "stats-day-streak-value", children: [_jsx("span", { "aria-hidden": "true", children: "\uD83D\uDD25" }), Math.max(0, Math.floor(Number(profile.dayStreak) || 0))] })] })), !isStatsCollapsed && (_jsxs("div", { className: "stats-top-readers", children: [_jsx("span", { className: "stats-label", children: "Daily top readers" }), _jsx("ul", { className: "stats-top-readers-list", children: ['🥇', '🥈', '🥉'].map((medal, index) => {
                                             const reader = topDailyReaders[index];
                                             return (_jsxs("li", { className: "stats-top-readers-row", children: [_jsx("span", { className: "stats-top-readers-medal", "aria-hidden": "true", children: medal }), _jsx("span", { className: "stats-top-readers-name", children: reader?.username ?? '' })] }, medal));
-                                        }) })] }))] }), _jsx("div", { className: "app-leave-row", children: _jsx("button", { type: "button", className: "secondary app-leave-button", onClick: (event) => {
+                                        }) })] }))] }), _jsx("div", { className: "app-leave-row", children: _jsx("button", { type: "button", className: "secondary app-leave-button", disabled: loading, onClick: (event) => {
                                 event.preventDefault();
                                 event.stopPropagation();
                                 void handleLeave();
-                            }, children: "Leave the world, keep the story." }) }), _jsxs("div", { className: "login-links app-links", "aria-label": "External links", children: [_jsx("a", { href: "https://www.threads.com/@tothemax2050", target: "_blank", rel: "noreferrer", "aria-label": "Open Threads page", title: "My @Tothemax2050 Threads Page", children: _jsx("img", { className: "login-link-threads-icon", src: `${import.meta.env.BASE_URL}Threads.webp`, alt: "" }) }), _jsx("a", { href: "https://readingisalifestyle.com", target: "_blank", rel: "noreferrer", "aria-label": "Open home page", title: "My Reading Is A Lifestyle Homepage", className: "login-link-image-link", children: _jsx("img", { className: "login-link-home-image", src: `${import.meta.env.BASE_URL}homepage.webp`, alt: "" }) })] })] }))] }));
+                            }, children: loading ? 'Leaving…' : 'Leave the world, keep the story.' }) }), _jsxs("div", { className: "login-links app-links", "aria-label": "External links", children: [_jsx("a", { href: "https://www.threads.com/@tothemax2050", target: "_blank", rel: "noreferrer", "aria-label": "Open Threads page", title: "My @Tothemax2050 Threads Page", children: _jsx("img", { className: "login-link-threads-icon", src: `${import.meta.env.BASE_URL}Threads.webp`, alt: "" }) }), _jsx("a", { href: "https://readingisalifestyle.com", target: "_blank", rel: "noreferrer", "aria-label": "Open home page", title: "My Reading Is A Lifestyle Homepage", className: "login-link-image-link", children: _jsx("img", { className: "login-link-home-image", src: `${import.meta.env.BASE_URL}homepage.webp`, alt: "" }) })] })] }))] }));
 }
 export default App;
 //# sourceMappingURL=App.js.map

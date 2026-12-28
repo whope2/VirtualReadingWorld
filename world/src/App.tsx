@@ -915,6 +915,10 @@ function normalizeLoginTime(value: unknown): number {
   return parsed;
 }
 
+function removedSessionStorageKey(username: string): string {
+  return `vwr-removed:${username.trim().toLocaleLowerCase('en-US')}`;
+}
+
 function formatReadingDuration(loginTimeUtc: number | undefined, nowUtc: number): string {
   const safeLoginTimeUtc = normalizeLoginTime(loginTimeUtc);
   if (!safeLoginTimeUtc) {
@@ -1118,7 +1122,7 @@ function App() {
     }
 
     if (storedName) {
-      const removedSessionKey = `vwr-removed:${storedName}`;
+      const removedSessionKey = removedSessionStorageKey(storedName);
       if (typeof window !== 'undefined' && window.localStorage.getItem(removedSessionKey) === '1') {
         setUsername('');
         setProfile(null);
@@ -1506,7 +1510,7 @@ function App() {
       return;
     }
 
-    const removedSessionKey = `vwr-removed:${profile.username}`;
+    const removedSessionKey = removedSessionStorageKey(profile.username);
     if (typeof window !== 'undefined' && window.localStorage.getItem(removedSessionKey) === '1') {
       setProfile(null);
       setHoveredReaderUsername(null);
@@ -2267,7 +2271,7 @@ function App() {
       return null;
     }
 
-    const removedSessionKey = `vwr-removed:${currentProfile.username}`;
+    const removedSessionKey = removedSessionStorageKey(currentProfile.username);
     if (typeof window !== 'undefined' && window.localStorage.getItem(removedSessionKey) === '1') {
       setProfile(null);
       setHoveredReaderUsername(null);
@@ -2691,50 +2695,65 @@ function App() {
     sessionVersionRef.current += 1;
     pollVersionRef.current += 1;
     suppressProfileStateRef.current = true;
-    profileRef.current = null;
-    setOtherReaders((current) => current.filter((reader) => reader.username !== leavingProfile.username));
-    setProfile(null);
-    setHoveredReaderUsername(null);
-    setUsername('');
     setError('');
-    localStorage.removeItem('vwr-username');
-    localStorage.removeItem('vwr-login-mode');
-    localStorage.removeItem('vwr-avatar-position');
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem(`vwr-removed:${leavingProfile.username}`, '1');
-    }
+    setLoading(true);
+    try {
+      const saveResponse = await fetch(apiUrl(`/api/profile/${encodeURIComponent(leavingProfile.username)}?ts=${Date.now()}`), {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          books: normalizedBooks,
+          currentBookIndex: safeCurrentBookIndex,
+          currentBook: safeCurrentBookIndex === BETWEEN_BOOKS_INDEX ? BETWEEN_BOOKS_TITLE : selectedBook?.title ?? leavingProfile.currentBook,
+          currentAuthor: safeCurrentBookIndex === BETWEEN_BOOKS_INDEX ? '' : selectedBook?.author ?? leavingProfile.currentAuthor,
+          currentPage: safeCurrentBookIndex === BETWEEN_BOOKS_INDEX ? 0 : selectedBook?.currentProgress ?? leavingProfile.currentPage,
+          totalPageCount: safeCurrentBookIndex === BETWEEN_BOOKS_INDEX ? 0 : selectedBook?.totalProgress ?? leavingProfile.totalPageCount,
+          progressMode: safeCurrentBookIndex === BETWEEN_BOOKS_INDEX ? 'pages' : selectedBook?.progressMode ?? leavingProfile.progressMode,
+          favoriteAuthors,
+          status: nextStatus,
+          aboutMeBio: profileForm.aboutMeBio.trim().slice(0, 280),
+          aboutMeLink: profileForm.aboutMeLink.trim().slice(0, 500),
+          booksRead: profileForm.booksRead === '' ? null : Number(profileForm.booksRead),
+          readingGoal: profileForm.readingGoal === '' ? null : Number(profileForm.readingGoal),
+          backgroundScene: profileForm.backgroundScene || leavingProfile.backgroundScene || 'ocean-beach',
+          avatarIcon: leavingProfile.avatarIcon,
+        }),
+      });
+      if (!saveResponse.ok) {
+        throw new Error('Unable to save your profile before leaving. Please try again.');
+      }
 
-    void fetch(apiUrl(`/api/profile/${encodeURIComponent(leavingProfile.username)}?ts=${Date.now()}`), {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        books: normalizedBooks,
-        currentBookIndex: safeCurrentBookIndex,
-        currentBook: safeCurrentBookIndex === BETWEEN_BOOKS_INDEX ? BETWEEN_BOOKS_TITLE : selectedBook?.title ?? leavingProfile.currentBook,
-        currentAuthor: safeCurrentBookIndex === BETWEEN_BOOKS_INDEX ? '' : selectedBook?.author ?? leavingProfile.currentAuthor,
-        currentPage: safeCurrentBookIndex === BETWEEN_BOOKS_INDEX ? 0 : selectedBook?.currentProgress ?? leavingProfile.currentPage,
-        totalPageCount: safeCurrentBookIndex === BETWEEN_BOOKS_INDEX ? 0 : selectedBook?.totalProgress ?? leavingProfile.totalPageCount,
-        progressMode: safeCurrentBookIndex === BETWEEN_BOOKS_INDEX ? 'pages' : selectedBook?.progressMode ?? leavingProfile.progressMode,
-        favoriteAuthors,
-        status: nextStatus,
-        aboutMeBio: profileForm.aboutMeBio.trim().slice(0, 280),
-        aboutMeLink: profileForm.aboutMeLink.trim().slice(0, 500),
-        booksRead: profileForm.booksRead === '' ? null : Number(profileForm.booksRead),
-        readingGoal: profileForm.readingGoal === '' ? null : Number(profileForm.readingGoal),
-        backgroundScene: profileForm.backgroundScene || leavingProfile.backgroundScene || 'ocean-beach',
-        avatarIcon: leavingProfile.avatarIcon,
-      }),
-    })
-      .then(() => fetch(apiUrl(`/api/profile/${encodeURIComponent(leavingProfile.username)}/deactivate?ts=${Date.now()}`), {
+      const deactivateResponse = await fetch(apiUrl(`/api/profile/${encodeURIComponent(leavingProfile.username)}/deactivate?ts=${Date.now()}`), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: '{}',
-      }))
-      .catch(() => undefined);
+      });
+      if (!deactivateResponse.ok) {
+        throw new Error('Unable to finish leaving the world. Please try again.');
+      }
+
+      suppressProfileStateRef.current = false;
+      profileRef.current = null;
+      setOtherReaders((current) => current.filter((reader) => reader.username !== leavingProfile.username));
+      setProfile(null);
+      setHoveredReaderUsername(null);
+      setUsername('');
+      localStorage.removeItem('vwr-username');
+      localStorage.removeItem('vwr-login-mode');
+      localStorage.removeItem('vwr-avatar-position');
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(removedSessionStorageKey(leavingProfile.username), '1');
+      }
+    } catch (error) {
+      suppressProfileStateRef.current = false;
+      setError(error instanceof Error ? error.message : 'Unable to leave the world. Please try again.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -2747,7 +2766,7 @@ function App() {
 
     setLoading(true);
     if (typeof window !== 'undefined') {
-      window.localStorage.removeItem(`vwr-removed:${trimmed}`);
+      window.localStorage.removeItem(removedSessionStorageKey(trimmed));
     }
     localStorage.setItem('vwr-username', trimmed);
     localStorage.setItem('vwr-login-mode', 'reader');
@@ -3981,10 +4000,13 @@ function App() {
               {!profile.isObserver && reader.username !== profile.username && (
                 <button
                   type="button"
-                  className="tooltip-chat-button"
-                  onClick={(event) => startChatAbout(event, reader, betweenBooksActive ? '' : currentBookDetails?.title ?? '')}
+                  className="tooltip-chat-button tooltip-book-chat-button"
+                  onClick={(event) => startChatAbout(event, reader, currentBookDetails?.title ?? '')}
+                  disabled={betweenBooksActive || !currentBookDetails?.title.trim()}
+                  aria-label={`Chat about ${currentBookDetails?.title || 'this current book'}`}
+                  title={`Chat about ${currentBookDetails?.title || 'this current book'}`}
                 >
-                  💬 Chat
+                  💬
                 </button>
               )}
             </div>
@@ -4049,6 +4071,19 @@ function App() {
                         {recommendationForPopup.length && <span className="reader-recommendation-length">{recommendationForPopup.length} pages</span>}
                         {recommendationForPopup.rating > 0 && <div className="reader-recommendation-rating">{renderRatingStars(recommendationForPopup.rating)}</div>}
                         {recommendationForPopup.bookReview.trim() && <p className="reader-recommendation-review">{recommendationForPopup.bookReview}</p>}
+                        {!profile.isObserver && reader.username !== profile.username && (
+                          <div className="reader-book-chat-footer">
+                            <button
+                              type="button"
+                              className="tooltip-chat-button tooltip-book-chat-button"
+                              onClick={(event) => startChatAbout(event, reader, recommendationForPopup.title)}
+                              aria-label={`Chat about ${recommendationForPopup.title}`}
+                              title={`Chat about ${recommendationForPopup.title}`}
+                            >
+                              💬
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
                     {tbrPopupUsername === reader.username && (
@@ -4061,13 +4096,28 @@ function App() {
                               <button type="button" className="tooltip-book-nav-button" aria-label="Next TBR book" title="Next TBR book" onClick={() => setTbrPopupIndex((index) => (index + 1) % tbrBooks.length)}>›</button>
                             </div>
                             <article className="reader-tbr-book">
-                              {tbrBookForPopup.imageData && <img className="reader-tbr-cover" src={tbrBookForPopup.imageData} alt={`Cover of ${tbrBookForPopup.title}`} />}
-                              <div className="reader-tbr-book-details">
-                                <strong>{tbrBookForPopup.title}</strong>
-                                {tbrBookForPopup.author && <span>{tbrBookForPopup.author}</span>}
-                                {tbrBookForPopup.length && <span className="reader-recommendation-length">{tbrBookForPopup.length} pages</span>}
-                                {tbrBookForPopup.reason && <p>{tbrBookForPopup.reason}</p>}
+                              <div className="reader-tbr-book-main">
+                                {tbrBookForPopup.imageData && <img className="reader-tbr-cover" src={tbrBookForPopup.imageData} alt={`Cover of ${tbrBookForPopup.title}`} />}
+                                <div className="reader-tbr-book-details">
+                                  <strong>{tbrBookForPopup.title}</strong>
+                                  {tbrBookForPopup.author && <span>{tbrBookForPopup.author}</span>}
+                                </div>
                               </div>
+                              {tbrBookForPopup.length && <span className="reader-recommendation-length reader-tbr-book-length">{tbrBookForPopup.length} pages</span>}
+                              {tbrBookForPopup.reason && <p className="reader-tbr-book-reason">{tbrBookForPopup.reason}</p>}
+                              {!profile.isObserver && reader.username !== profile.username && (
+                                <div className="reader-book-chat-footer">
+                                  <button
+                                    type="button"
+                                    className="tooltip-chat-button tooltip-book-chat-button"
+                                    onClick={(event) => startChatAbout(event, reader, tbrBookForPopup.title)}
+                                    aria-label={`Chat about ${tbrBookForPopup.title}`}
+                                    title={`Chat about ${tbrBookForPopup.title}`}
+                                  >
+                                    💬
+                                  </button>
+                                </div>
+                              )}
                             </article>
                           </>
                         )}
@@ -6072,13 +6122,14 @@ function App() {
             <button
               type="button"
               className="secondary app-leave-button"
+              disabled={loading}
               onClick={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
                 void handleLeave();
               }}
             >
-              Leave the world, keep the story.
+              {loading ? 'Leaving…' : 'Leave the world, keep the story.'}
             </button>
           </div>
 

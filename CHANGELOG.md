@@ -2,6 +2,13 @@
 
 This project uses Semantic Versioning. Update `VERSION` and add an entry here before each cloud release.
 
+## 0.1.37 - 2026-12-28
+
+- Fix case-insensitive login after leaving and wait for profile save/deactivation to complete.
+- Keep lower page sections stacked reliably on iPad.
+- Add compact chat icons for current books, TBR books, and recommendations in scene tooltips; place TBR and recommendation icons at the bottom-right of their book cards and include the book title in chat context.
+- Show TBR page count and comment below the cover/title row at full tooltip width.
+
 ## 0.1.36 - 2026-12-27
 
 - Transfer TBR book details into a selected current-read slot and improve the transfer controls on mobile.
