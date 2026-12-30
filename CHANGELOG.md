@@ -2,6 +2,10 @@
 
 This project uses Semantic Versioning. Update `VERSION` and add an entry here before each cloud release.
 
+## 0.1.38 - 2026-12-30
+
+- Standardize book-card field typography and right-align title and author text when a cover is shown.
+
 ## 0.1.37 - 2026-12-28
 
 - Fix case-insensitive login after leaving and wait for profile save/deactivation to complete.

@@ -1154,18 +1154,32 @@ header .app-tagline {
 }
 
 .tooltip-book-card .tooltip-book-title {
-  font-weight: 750;
+  font-weight: 400;
 }
 
 .tooltip-book-card .tooltip-book-author {
-  color: rgba(255, 255, 255, 0.74);
+  color: inherit;
+  font-weight: 400;
+}
+
+.tooltip-book-card .tooltip-book-details:not(.tooltip-book-details-no-cover) .tooltip-book-title,
+.tooltip-book-card .tooltip-book-details:not(.tooltip-book-details-no-cover) .tooltip-book-author {
+  text-align: right;
+}
+
+.tooltip-book-card .tooltip-label {
+  color: #b9dcff;
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1.25;
 }
 
 .tooltip-book-metadata {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  font-size: 0.74rem;
+  font-size: 0.82rem;
+  font-weight: 400;
   line-height: 1.25;
 }
 
@@ -1178,8 +1192,10 @@ header .app-tagline {
 
 .tooltip-book-metadata strong {
   flex: 0 0 auto;
-  color: rgba(255, 255, 255, 0.72);
-  font-weight: 650;
+  color: #b9dcff;
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1.25;
 }
 
 .tooltip-book-remark {
@@ -1199,14 +1215,16 @@ header .app-tagline {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  margin-bottom: 4px;
   min-height: 20px;
 }
 
 .tooltip-book-remark-label {
   display: block;
-  color: rgba(255, 255, 255, 0.72);
+  color: #b9dcff;
   font-size: 0.7rem;
   font-weight: 700;
+  line-height: 1.25;
 }
 
 .tooltip-book-remark-text {
