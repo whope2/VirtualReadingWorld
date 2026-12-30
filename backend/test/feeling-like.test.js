@@ -128,6 +128,40 @@ process.env.DB_TYPE = 'sqlite';
       rating: 4.5,
       hasImage: true,
     }]);
+    const savedTbr = await request('/profile/feeling-test', 'PUT', {
+      tbrBooks: [{ title: 'TBR Test Book', author: 'TBR Author', length: '180', reason: 'Curious about this one.' }],
+    });
+    assert.equal(savedTbr.status, 200);
+    const listLikePath = (listType, likeType) => `/profile/feeling-test/book-lists/${listType}/0/${likeType}`;
+    assert.equal((await request(listLikePath('recommendations', 'book'), 'POST', { title: 'Recommended Test Book' })).status, 200);
+    assert.equal((await request(listLikePath('recommendations', 'remark'), 'POST', { title: 'Recommended Test Book', remark: 'A thoughtful recommendation.' })).status, 200);
+    assert.equal((await request(listLikePath('tbr', 'book'), 'POST', { title: 'TBR Test Book' })).status, 200);
+    assert.equal((await request(listLikePath('tbr', 'remark'), 'POST', { title: 'TBR Test Book', remark: 'Curious about this one.' })).status, 200);
+    assert.equal((await request(listLikePath('recommendations', 'remark'), 'POST', { title: 'Recommended Test Book', remark: 'A stale review.' })).status, 409);
+    let likedLists = (await request('/profile/feeling-test')).data;
+    assert.equal(likedLists.recommendations[0].likeCount, 1);
+    assert.equal(likedLists.recommendations[0].reviewLikeCount, 1);
+    assert.equal(likedLists.tbrBooks[0].likeCount, 1);
+    assert.equal(likedLists.tbrBooks[0].reasonLikeCount, 1);
+    assert.equal((await request('/profile/feeling-test', 'PUT', { status: 'Keep my list likes' })).status, 200);
+    likedLists = (await request('/profile/feeling-test')).data;
+    assert.equal(likedLists.recommendations[0].likeCount, 1);
+    assert.equal(likedLists.recommendations[0].reviewLikeCount, 1);
+    assert.equal(likedLists.tbrBooks[0].likeCount, 1);
+    assert.equal(likedLists.tbrBooks[0].reasonLikeCount, 1);
+    for (const listType of ['recommendations', 'tbr']) {
+      for (const likeType of ['book', 'remark']) {
+        assert.equal((await request(listLikePath(listType, likeType), 'DELETE', {
+          title: listType === 'tbr' ? 'TBR Test Book' : 'Recommended Test Book',
+          ...(likeType === 'remark' ? { remark: listType === 'tbr' ? 'Curious about this one.' : 'A thoughtful recommendation.' } : {}),
+        })).status, 200);
+      }
+    }
+    likedLists = (await request('/profile/feeling-test')).data;
+    assert.equal(likedLists.recommendations[0].likeCount, 0);
+    assert.equal(likedLists.recommendations[0].reviewLikeCount, 0);
+    assert.equal(likedLists.tbrBooks[0].likeCount, 0);
+    assert.equal(likedLists.tbrBooks[0].reasonLikeCount, 0);
     const profileBeforePublicRead = (await db.listAllProfiles()).find((entry) => entry.username === 'feeling-test');
     await db.updateProfile({ ...profileBeforePublicRead, isActive: false, loginTimeUtc: 0 }, false);
     const publicReaderPageData = await request('/public-profile/feeling-test');

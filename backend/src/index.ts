@@ -109,15 +109,21 @@ function normalizeRecommendations(value: unknown, fallback: ProfileBookRecommend
   if (!Array.isArray(value)) {
     return fallback;
   }
-  return value.map((entry) => {
+  return value.map((entry, index) => {
     const source = typeof entry === 'object' && entry !== null ? entry as Record<string, unknown> : {};
+    const previous = fallback[index];
+    const title = typeof source.title === 'string' ? source.title.slice(0, 200) : '';
+    const bookReview = typeof source.bookReview === 'string' ? source.bookReview.slice(0, 1000) : '';
+    const sameBook = title.trim() === previous?.title.trim();
     return {
-      title: typeof source.title === 'string' ? source.title.slice(0, 200) : '',
+      title,
       author: typeof source.author === 'string' ? source.author.slice(0, 120) : '',
       imageData: typeof source.imageData === 'string' ? source.imageData : '',
       length: normalizeRecommendationLength(source.length),
-      bookReview: typeof source.bookReview === 'string' ? source.bookReview.slice(0, 1000) : '',
+      bookReview,
       rating: normalizeRating(source.rating),
+      ...(sameBook && previous?.likeCount !== undefined ? { likeCount: normalizeLikeCount(previous.likeCount) } : {}),
+      ...(sameBook && bookReview === previous?.bookReview && previous?.reviewLikeCount !== undefined ? { reviewLikeCount: normalizeLikeCount(previous.reviewLikeCount) } : {}),
     };
   });
 }
@@ -126,14 +132,69 @@ function normalizeTbrBooks(value: unknown, fallback: ProfileTbrBook[]): ProfileT
   if (!Array.isArray(value)) return fallback;
   return Array.from({ length: 4 }, (_unused, index) => {
     const source = typeof value[index] === 'object' && value[index] !== null ? value[index] as Record<string, unknown> : {};
+    const previous = fallback[index];
+    const title = typeof source.title === 'string' ? source.title.slice(0, 200) : '';
+    const reason = typeof source.reason === 'string' ? source.reason.replace(/[\r\n]+/g, ' ').slice(0, 160) : '';
+    const sameBook = title.trim() === previous?.title.trim();
     return {
-      title: typeof source.title === 'string' ? source.title.slice(0, 200) : '',
+      title,
       author: typeof source.author === 'string' ? source.author.slice(0, 120) : '',
       imageData: typeof source.imageData === 'string' ? source.imageData : '',
       length: normalizeRecommendationLength(source.length),
-      reason: typeof source.reason === 'string' ? source.reason.replace(/[\r\n]+/g, ' ').slice(0, 160) : '',
+      reason,
+      ...(sameBook && previous?.likeCount !== undefined ? { likeCount: normalizeLikeCount(previous.likeCount) } : {}),
+      ...(sameBook && reason === previous?.reason && previous?.reasonLikeCount !== undefined ? { reasonLikeCount: normalizeLikeCount(previous.reasonLikeCount) } : {}),
     };
   });
+}
+
+async function handleBookListLike(req: express.Request, res: express.Response, delta: 1 | -1) {
+  const username = String(req.params.username || '').trim();
+  const listType = req.params.listType;
+  const likeType = req.params.likeType;
+  const index = Number(req.params.index);
+  const title = req.body?.title;
+  const remark = req.body?.remark;
+  if (!username || !['tbr', 'recommendations'].includes(listType)
+    || !['book', 'remark'].includes(likeType) || !Number.isInteger(index) || index < 0
+    || (likeType === 'remark' && (typeof remark !== 'string' || !remark.trim()))
+    || typeof title !== 'string' || !title.trim()) {
+    return res.status(400).json({ error: 'A valid username, list item, title, and like target are required.' });
+  }
+
+  try {
+    const profile = await getProfile(username);
+    if (!profile) return res.status(404).json({ error: 'Profile not found.' });
+
+    const items = listType === 'tbr' ? profile.tbrBooks : profile.recommendations;
+    const item = items[index];
+    const itemRemark = listType === 'tbr'
+      ? (item as ProfileTbrBook | undefined)?.reason
+      : (item as ProfileBookRecommendation | undefined)?.bookReview;
+    if (!item || item.title.trim() !== title.trim() || (likeType === 'remark' && itemRemark !== remark)) {
+      return res.status(409).json({ error: 'This book or remark has changed. Please try again.' });
+    }
+
+    const updatedItems = items.map((entry, entryIndex) => {
+      if (entryIndex !== index) return entry;
+      if (listType === 'tbr') {
+        const tbrBook = entry as ProfileTbrBook;
+        const key = likeType === 'book' ? 'likeCount' : 'reasonLikeCount';
+        return { ...tbrBook, [key]: Math.max(0, normalizeLikeCount(tbrBook[key]) + delta) };
+      }
+      const recommendation = entry as ProfileBookRecommendation;
+      const key = likeType === 'book' ? 'likeCount' : 'reviewLikeCount';
+      return { ...recommendation, [key]: Math.max(0, normalizeLikeCount(recommendation[key]) + delta) };
+    });
+    const updatedProfile = await updateProfile({
+      ...profile,
+      ...(listType === 'tbr' ? { tbrBooks: updatedItems as ProfileTbrBook[] } : { recommendations: updatedItems as ProfileBookRecommendation[] }),
+    }, false);
+    return res.json({ profile: updatedProfile });
+  } catch (error) {
+    console.error('Book list like error', error);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
 }
 
 function clampBookIndex(value: unknown): number {
@@ -847,6 +908,9 @@ app.delete('/api/profile/:username/books/:bookIndex/like', async (req, res) => {
     return res.status(500).json({ error: 'Internal server error' });
   }
 });
+
+app.post('/api/profile/:username/book-lists/:listType/:index/:likeType', (req, res) => handleBookListLike(req, res, 1));
+app.delete('/api/profile/:username/book-lists/:listType/:index/:likeType', (req, res) => handleBookListLike(req, res, -1));
 
 app.post('/api/bulletin/read', async (req, res) => {
   const username = String(req.body?.username || '').trim();

@@ -152,6 +152,8 @@ type ProfileBookRecommendation = {
   length: string;
   bookReview: string;
   rating: number;
+  likeCount?: number;
+  reviewLikeCount?: number;
 };
 
 type ProfileTbrBook = {
@@ -160,6 +162,8 @@ type ProfileTbrBook = {
   imageData: string;
   length: string;
   reason: string;
+  likeCount?: number;
+  reasonLikeCount?: number;
 };
 
 type ProfileBookDraft = {
@@ -318,6 +322,11 @@ function getTooltipPlacement(
 
 function tooltipPlacementClass(placement: TooltipPlacement): string {
   return `tooltip-${placement.vertical} tooltip-${placement.horizontal}`;
+}
+
+function avatarWrapperLeft(positionX: number, sceneWidth: number): number {
+  const left = positionX > sceneWidth - 220 ? positionX - 170 : positionX;
+  return Math.min(Math.max(left, 0), Math.max(0, sceneWidth - 228));
 }
 
 function announcementVariantForScene(sceneValue: string): 'banner' | 'board' {
@@ -721,6 +730,8 @@ function normalizeIncomingRecommendations(value: unknown): ProfileBookRecommenda
       length: normalizeRecommendationLength(source.length),
       bookReview: typeof source.bookReview === 'string' ? source.bookReview.slice(0, 1000) : '',
       rating: normalizeRating(source.rating ?? 0),
+      likeCount: normalizeLikeCount(source.likeCount),
+      reviewLikeCount: normalizeLikeCount(source.reviewLikeCount),
     };
   });
 }
@@ -736,6 +747,8 @@ function normalizeIncomingTbrBooks(value: unknown): ProfileTbrBook[] {
       imageData: typeof source.imageData === 'string' ? source.imageData : '',
       length: normalizeRecommendationLength(source.length),
       reason: typeof source.reason === 'string' ? source.reason.replace(/[\r\n]+/g, ' ').slice(0, 160) : '',
+      likeCount: normalizeLikeCount(source.likeCount),
+      reasonLikeCount: normalizeLikeCount(source.reasonLikeCount),
     };
   });
 }
@@ -1045,6 +1058,8 @@ function App() {
   const [pendingLikeKey, setPendingLikeKey] = useState<string | null>(null);
   const [likedFeelingSessionKeys, setLikedFeelingSessionKeys] = useState<Set<string>>(new Set());
   const [pendingFeelingLikeKey, setPendingFeelingLikeKey] = useState<string | null>(null);
+  const [likedBookListSessionKeys, setLikedBookListSessionKeys] = useState<Set<string>>(new Set());
+  const [pendingBookListLikeKey, setPendingBookListLikeKey] = useState<string | null>(null);
   const [bulletinPosts, setBulletinPosts] = useState<BulletinPost[]>([]);
   const [unreadBulletinPostKeys, setUnreadBulletinPostKeys] = useState<Set<string>>(new Set());
   const [bulletinDraft, setBulletinDraft] = useState('');
@@ -1108,6 +1123,7 @@ function App() {
   const sessionVersionRef = useRef(0);
   const likeStorageKey = profile?.username ? `vwr-liked-books:${profile.username}` : null;
   const feelingLikeStorageKey = profile?.username ? `vwr-liked-feelings:${profile.username}` : null;
+  const bookListLikeStorageKey = profile?.username ? `vwr-liked-book-lists:${profile.username}` : null;
   const bulletinLikeStorageKey = profile?.username ? `vwr-liked-bulletin:${profile.username}` : null;
   const chatLikeStorageKey = profile?.username ? `vwr-liked-chat:${profile.username}` : null;
   const statusLikeStorageKey = profile?.username ? `vwr-liked-status:${profile.username}` : null;
@@ -1380,6 +1396,25 @@ function App() {
   }, [feelingLikeStorageKey, likedFeelingSessionKeys, profile?.isObserver]);
 
   useEffect(() => {
+    if (!bookListLikeStorageKey || profile?.isObserver) {
+      setLikedBookListSessionKeys(new Set());
+      return;
+    }
+    try {
+      const parsed = JSON.parse(window.sessionStorage.getItem(bookListLikeStorageKey) || '[]');
+      setLikedBookListSessionKeys(new Set(Array.isArray(parsed) ? parsed.filter((entry): entry is string => typeof entry === 'string') : []));
+    } catch {
+      setLikedBookListSessionKeys(new Set());
+    }
+  }, [bookListLikeStorageKey, profile?.isObserver]);
+
+  useEffect(() => {
+    if (bookListLikeStorageKey && !profile?.isObserver) {
+      window.sessionStorage.setItem(bookListLikeStorageKey, JSON.stringify(Array.from(likedBookListSessionKeys)));
+    }
+  }, [bookListLikeStorageKey, likedBookListSessionKeys, profile?.isObserver]);
+
+  useEffect(() => {
     if (!profile?.username || !bulletinLikeStorageKey) {
       setLikedBulletinSessionKeys(new Set());
       return;
@@ -1490,6 +1525,12 @@ function App() {
     }
   }, [profile]);
 
+  useLayoutEffect(() => {
+    if (profile?.username) {
+      sceneRef.current?.scrollIntoView({ block: 'start' });
+    }
+  }, [profile?.username]);
+
   useEffect(() => {
     if (!profile) return;
     setProfileForm((current) => ({
@@ -1503,7 +1544,7 @@ function App() {
 
   useLayoutEffect(() => {
     selectedRecommendationItemRef.current?.scrollIntoView({ block: 'nearest' });
-  }, [profileForm.editingRecommendationIndex, profileForm.recommendations.length]);
+  }, [profileForm.editingRecommendationIndex]);
 
   useEffect(() => {
     if (!profile || profile.isObserver) {
@@ -3831,7 +3872,62 @@ function App() {
     }
   };
 
-  const renderReaderTooltip = (reader: SceneReader, tooltipPlacement: TooltipPlacement) => {
+  const toggleBookListLike = async (
+    event: React.MouseEvent<HTMLButtonElement>,
+    reader: SceneReader,
+    listType: 'tbr' | 'recommendations',
+    index: number,
+    title: string,
+    likeType: 'book' | 'remark',
+    remark?: string,
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!profile || profile.isObserver) return;
+
+    const sessionKey = JSON.stringify([reader.username, listType, index, likeType, title, likeType === 'remark' ? remark : '']);
+    if (pendingBookListLikeKey === sessionKey) return;
+    const alreadyLiked = likedBookListSessionKeys.has(sessionKey);
+    setPendingBookListLikeKey(sessionKey);
+    try {
+      const response = await fetch(apiUrl(`/api/profile/${encodeURIComponent(reader.username)}/book-lists/${listType}/${index}/${likeType}?ts=${Date.now()}`), {
+        method: alreadyLiked ? 'DELETE' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, ...(likeType === 'remark' ? { remark } : {}) }),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) {
+        setError(data?.error || 'Unable to update this like right now.');
+        return;
+      }
+      setLikedBookListSessionKeys((current) => {
+        const next = new Set(current);
+        if (alreadyLiked) next.delete(sessionKey);
+        else next.add(sessionKey);
+        return next;
+      });
+      const incomingProfile = data?.profile as Partial<Profile> | undefined;
+      if (incomingProfile) {
+        if (reader.username === profile.username) {
+          setProfile((current) => current ? mergeIncomingReaderProfile(current, incomingProfile) : current);
+        } else {
+          setOtherReaders((current) => current.map((entry) => entry.username === reader.username
+            ? mergeIncomingReaderProfile(entry, incomingProfile)
+            : entry));
+        }
+      }
+    } catch {
+      setError('Unable to reach backend.');
+    } finally {
+      setPendingBookListLikeKey((current) => current === sessionKey ? null : current);
+    }
+  };
+
+  const renderReaderTooltip = (
+    reader: SceneReader,
+    tooltipPlacement: TooltipPlacement,
+    readerPosition: { x: number; y: number },
+  ) => {
     const currentBookIndex = clampBookIndex(reader.currentBookIndex);
     const availableBookIndices = (reader.books || [])
       .slice(0, BOOK_SLOT_COUNT)
@@ -3863,7 +3959,9 @@ function App() {
     const recommendations = storedRecommendations
       .map((recommendation, index) => ({ ...recommendation, listIndex: index + 1 }))
       .filter((recommendation) => recommendation.title.trim());
-    const tbrBooks = normalizeIncomingTbrBooks(reader.tbrBooks).filter((book) => book.title.trim());
+    const tbrBooks = normalizeIncomingTbrBooks(reader.tbrBooks)
+      .map((book, index) => ({ ...book, listIndex: index + 1 }))
+      .filter((book) => book.title.trim());
     const safeTbrPopupIndex = tbrBooks.length ? ((tbrPopupIndex % tbrBooks.length) + tbrBooks.length) % tbrBooks.length : 0;
     const tbrBookForPopup = tbrBooks[safeTbrPopupIndex];
     const hasRecommendations = recommendations.length > 0;
@@ -3872,6 +3970,21 @@ function App() {
     const recommendationForPopup = recommendations[safeRecommendationPopupIndex];
     const hasAboutMe = Boolean(reader.aboutMeBio?.trim() || aboutMeLink || hasReadingStatus || hasRecommendations || hasTbrBooks);
     const isAboutMeOpen = aboutMePopupUsername === reader.username;
+    const isBookListOpen = recommendationPopupUsername === reader.username || tbrPopupUsername === reader.username;
+    const overlayCardWidth = Math.min(256, Math.max(0, sceneWidth - 16));
+    const overlayCardHeight = Math.min(420, Math.max(0, sceneHeight - 16));
+    const avatarWrapperSceneLeft = avatarWrapperLeft(readerPosition.x, sceneWidth);
+    const avatarWrapperWidth = Math.min(220, Math.max(0, sceneWidth - 12));
+    const avatarSceneLeft = avatarWrapperSceneLeft
+      + (readerPosition.x > sceneWidth - 220 ? avatarWrapperWidth - AVATAR_SIZE : 0);
+    const overlayCardLeft = Math.max(8, Math.min(
+      avatarSceneLeft + AVATAR_SIZE / 2 - overlayCardWidth / 2,
+      sceneWidth - overlayCardWidth - 8,
+    )) - avatarWrapperSceneLeft;
+    const overlayCardTop = Math.max(8, Math.min(
+      readerPosition.y + AVATAR_SIZE / 2 - overlayCardHeight / 2,
+      sceneHeight - overlayCardHeight - 8,
+    )) - readerPosition.y;
     const betweenBooksActive = !hasDisplayedBook || safeBookIndex === BETWEEN_BOOKS_INDEX
       || (typeof currentBookDetails?.title === 'string' && currentBookDetails.title.trim().toLowerCase() === BETWEEN_BOOKS_TITLE.toLowerCase());
     const likeCount = normalizeLikeCount(matchingPolledBook?.likeCount ?? currentBookDetails?.likeCount ?? 0);
@@ -3880,136 +3993,241 @@ function App() {
     const isPending = pendingLikeKey === likeSessionKey;
     const likeDisabled = !profile || profile.isObserver || isPending || betweenBooksActive;
 
-    if (betweenBooksActive && !hasAboutMe) {
+    const renderBookCard = (card: {
+      title: string;
+      author: string;
+      imageData?: string;
+      length?: string;
+      progress?: string;
+      remarkLabel?: string;
+      remarkDisplayLabel?: string;
+      remark?: string;
+      rating?: number;
+      bookLikeCount: number;
+      bookLiked: boolean;
+      bookLikeDisabled: boolean;
+      onBookLike: (event: React.MouseEvent<HTMLButtonElement>) => void;
+      remarkLikeCount?: number;
+      remarkLiked?: boolean;
+      remarkLikeDisabled?: boolean;
+      onRemarkLike?: (event: React.MouseEvent<HTMLButtonElement>) => void;
+      navigation?: { position: number; total: number; previous: () => void; next: () => void };
+      onChat?: (event: React.MouseEvent<HTMLButtonElement>) => void;
+    }) => (
+      <article className="tooltip-book-card">
+        <div className="tooltip-book-card-header">
+          {card.navigation && (
+            <div className="tooltip-book-navigation" aria-label="Book navigation">
+              <button type="button" className="tooltip-book-nav-button" aria-label="Previous book" title="Previous book" onClick={card.navigation.previous} disabled={card.navigation.total < 2}>‹</button>
+              <span aria-live="polite">{card.navigation.position} / {card.navigation.total}</span>
+              <button type="button" className="tooltip-book-nav-button" aria-label="Next book" title="Next book" onClick={card.navigation.next} disabled={card.navigation.total < 2}>›</button>
+            </div>
+          )}
+          <div className="tooltip-book-card-like">
+            <button
+              type="button"
+              className={`tooltip-like-button ${card.bookLiked ? 'tooltip-like-button-done' : ''}`}
+              onClick={card.onBookLike}
+              disabled={card.bookLikeDisabled}
+              aria-label={card.bookLiked ? 'Unlike this book' : 'Like this book'}
+              aria-pressed={card.bookLiked}
+              title={card.bookLiked ? 'Unlike this book' : 'Like this book'}
+            >
+              {card.bookLiked ? '♥' : '♡'}
+            </button>
+            <span className="tooltip-like-count" aria-live="polite">{card.bookLikeCount}</span>
+            {card.onChat && (
+              <button type="button" className="tooltip-chat-button tooltip-book-chat-button" onClick={card.onChat} aria-label={`Chat about ${card.title}`} title={`Chat about ${card.title}`}>
+                💬
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="tooltip-book-content">
+          {card.imageData && <img className="tooltip-book-cover" src={card.imageData} alt={`Cover of ${card.title}`} />}
+          <div className={`tooltip-book-details${!card.imageData ? ' tooltip-book-details-no-cover' : ''}`}>
+            <div className={`tooltip-book-title${!card.imageData ? ' tooltip-row' : ''}`}>
+              {card.imageData ? card.title : <><span className="tooltip-label">Title</span><span>{card.title}</span></>}
+            </div>
+            {card.author && (
+              <div className={`tooltip-book-author${!card.imageData ? ' tooltip-row' : ''}`}>
+                {card.imageData ? card.author : <><span className="tooltip-label">Author</span><span>{card.author}</span></>}
+              </div>
+            )}
+          </div>
+        </div>
+        {(card.length || card.progress) && (
+          <div className="tooltip-book-metadata">
+            {card.length && <span><strong>Length</strong> {card.length}</span>}
+            {card.progress && <span><strong>Progress</strong> {card.progress}</span>}
+          </div>
+        )}
+        {card.rating !== undefined && card.rating > 0 && <div className="tooltip-rating-only">{renderRatingStars(card.rating)}</div>}
+        {card.remark?.trim() && (
+          <div className="tooltip-book-remark">
+            <div className="tooltip-book-remark-content">
+              <div className="tooltip-book-remark-header">
+                <span className="tooltip-book-remark-label">{card.remarkDisplayLabel ?? card.remarkLabel}</span>
+                {card.onRemarkLike && (
+                  <div className="tooltip-feeling-like">
+                    <button
+                      type="button"
+                      className={`tooltip-like-button ${card.remarkLiked ? 'tooltip-like-button-done' : ''}`}
+                      onClick={card.onRemarkLike}
+                      disabled={card.remarkLikeDisabled}
+                      aria-label={card.remarkLiked ? `Unlike this ${card.remarkLabel?.toLowerCase()}` : `Like this ${card.remarkLabel?.toLowerCase()}`}
+                      aria-pressed={card.remarkLiked}
+                    >
+                      {card.remarkLiked ? '♥' : '♡'}
+                    </button>
+                    <span className="tooltip-like-count" aria-live="polite">{card.remarkLikeCount ?? 0}</span>
+                  </div>
+                )}
+              </div>
+              <div className={`tooltip-book-remark-text ${card.remarkLabel === 'Feeling' || card.remarkLabel === 'Reason' || card.remarkLabel === 'Review' ? 'tooltip-book-remark-italic' : ''}`}>{card.remark}</div>
+            </div>
+          </div>
+        )}
+      </article>
+    );
+
+    const renderBookListCard = () => {
+      if (recommendationPopupUsername === reader.username && recommendationForPopup) {
+        const index = recommendationForPopup.listIndex - 1;
+        const bookLikeKey = JSON.stringify([reader.username, 'recommendations', index, 'book', recommendationForPopup.title, '']);
+        const reviewLikeKey = JSON.stringify([reader.username, 'recommendations', index, 'remark', recommendationForPopup.title, recommendationForPopup.bookReview]);
+        return (
+          <div className="reader-recommendations-viewer" role="region" aria-label={`${reader.username}'s book recommendations`}>
+            {renderBookCard({
+              title: recommendationForPopup.title || 'Untitled book',
+              author: recommendationForPopup.author,
+              imageData: recommendationForPopup.imageData,
+              length: recommendationForPopup.length ? `${recommendationForPopup.length} pages` : undefined,
+              remarkLabel: 'Review',
+              remark: recommendationForPopup.bookReview,
+              rating: recommendationForPopup.rating,
+              bookLikeCount: normalizeLikeCount(recommendationForPopup.likeCount),
+              bookLiked: likedBookListSessionKeys.has(bookLikeKey),
+              bookLikeDisabled: !profile || profile.isObserver || pendingBookListLikeKey === bookLikeKey,
+              onBookLike: (event) => toggleBookListLike(event, reader, 'recommendations', index, recommendationForPopup.title, 'book'),
+              remarkLikeCount: normalizeLikeCount(recommendationForPopup.reviewLikeCount),
+              remarkLiked: likedBookListSessionKeys.has(reviewLikeKey),
+              remarkLikeDisabled: !profile || profile.isObserver || pendingBookListLikeKey === reviewLikeKey,
+              onRemarkLike: recommendationForPopup.bookReview.trim()
+                ? (event) => toggleBookListLike(event, reader, 'recommendations', index, recommendationForPopup.title, 'remark', recommendationForPopup.bookReview)
+                : undefined,
+              navigation: {
+                position: safeRecommendationPopupIndex + 1,
+                total: recommendations.length,
+                previous: () => setRecommendationPopupIndex((value) => (value - 1 + recommendations.length) % recommendations.length),
+                next: () => setRecommendationPopupIndex((value) => (value + 1) % recommendations.length),
+              },
+              onChat: profile && !profile.isObserver && reader.username !== profile.username
+                ? (event) => startChatAbout(event, reader, recommendationForPopup.title)
+                : undefined,
+            })}
+          </div>
+        );
+      }
+
+      if (tbrPopupUsername === reader.username && tbrBookForPopup) {
+        const index = tbrBookForPopup.listIndex - 1;
+        const bookLikeKey = JSON.stringify([reader.username, 'tbr', index, 'book', tbrBookForPopup.title, '']);
+        const reasonLikeKey = JSON.stringify([reader.username, 'tbr', index, 'remark', tbrBookForPopup.title, tbrBookForPopup.reason]);
+        return (
+          <div className="reader-tbr-viewer" role="region" aria-label={`${reader.username}'s to-be-read books`}>
+            {renderBookCard({
+              title: tbrBookForPopup.title,
+              author: tbrBookForPopup.author,
+              imageData: tbrBookForPopup.imageData,
+              length: tbrBookForPopup.length ? `${tbrBookForPopup.length} pages` : undefined,
+              remarkLabel: 'Reason',
+              remarkDisplayLabel: 'Why on my TBR',
+              remark: tbrBookForPopup.reason,
+              bookLikeCount: normalizeLikeCount(tbrBookForPopup.likeCount),
+              bookLiked: likedBookListSessionKeys.has(bookLikeKey),
+              bookLikeDisabled: !profile || profile.isObserver || pendingBookListLikeKey === bookLikeKey,
+              onBookLike: (event) => toggleBookListLike(event, reader, 'tbr', index, tbrBookForPopup.title, 'book'),
+              remarkLikeCount: normalizeLikeCount(tbrBookForPopup.reasonLikeCount),
+              remarkLiked: likedBookListSessionKeys.has(reasonLikeKey),
+              remarkLikeDisabled: !profile || profile.isObserver || pendingBookListLikeKey === reasonLikeKey,
+              onRemarkLike: tbrBookForPopup.reason.trim()
+                ? (event) => toggleBookListLike(event, reader, 'tbr', index, tbrBookForPopup.title, 'remark', tbrBookForPopup.reason)
+                : undefined,
+              navigation: {
+                position: safeTbrPopupIndex + 1,
+                total: tbrBooks.length,
+                previous: () => setTbrPopupIndex((value) => (value - 1 + tbrBooks.length) % tbrBooks.length),
+                next: () => setTbrPopupIndex((value) => (value + 1) % tbrBooks.length),
+              },
+              onChat: profile && !profile.isObserver && reader.username !== profile.username
+                ? (event) => startChatAbout(event, reader, tbrBookForPopup.title)
+                : undefined,
+            })}
+          </div>
+        );
+      }
+
       return null;
-    }
+    };
 
     return (
       <div
-        className={`avatar-tooltip ${tooltipPlacementClass(tooltipPlacement)}`}
-        style={tooltipPlacement.vertical === 'side' ? {
-          maxHeight: tooltipPlacement.maxHeight,
-          top: tooltipPlacement.topOffset,
-          transform: 'none',
-          overflowY: 'auto',
-          overflowX: 'hidden',
-        } : undefined}
+        className={`avatar-tooltip ${tooltipPlacementClass(tooltipPlacement)} avatar-tooltip-card-overlay`}
+        style={{
+          '--card-overlay-left': `${overlayCardLeft}px`,
+          '--card-overlay-top': `${overlayCardTop}px`,
+          '--card-overlay-width': `${overlayCardWidth}px`,
+          '--card-overlay-height': `${overlayCardHeight}px`,
+        } as React.CSSProperties}
         onClick={(event) => event.stopPropagation()}
         onPointerDown={(event) => event.stopPropagation()}
       >
-        {!isAboutMeOpen && (
+        {!isAboutMeOpen && !isBookListOpen && (
           <>
-        {!betweenBooksActive && (
-          <div className="tooltip-like-inline-row">
-            {availableBookIndices.length > 1 && (
-              <div className="tooltip-book-navigation" aria-label="Book navigation">
-                <button type="button" className="tooltip-book-nav-button" aria-label="Previous book" title="Previous book" onClick={() => changeBook(-1)}>‹</button>
-                <span aria-live="polite">{availableBookIndices.indexOf(safeBookIndex) + 1} / {availableBookIndices.length}</span>
-                <button type="button" className="tooltip-book-nav-button" aria-label="Next book" title="Next book" onClick={() => changeBook(1)}>›</button>
-              </div>
-            )}
-            <button
-              type="button"
-              className={`tooltip-like-button ${alreadyLiked ? 'tooltip-like-button-done' : ''}`}
-              onClick={(event) => toggleBookLikeFromTooltip(event, reader.username, safeBookIndex, currentBookDetails)}
-              disabled={likeDisabled}
-              aria-label={alreadyLiked ? 'Unlike this book' : 'Like this book'}
-            >
-              {alreadyLiked ? '♥' : '♡'}
-            </button>
-            <span className="tooltip-like-count" aria-live="polite">{likeCount}</span>
-          </div>
-        )}
-        {currentBookDetails?.imageData && !betweenBooksActive ? (
-          <div className="tooltip-book-content">
-            <img className="tooltip-book-cover" src={currentBookDetails.imageData} alt={`Cover of ${currentBookDetails.title}`} />
-            <div className="tooltip-book-details">
-              <div className="tooltip-book-title">{currentBookDetails.title}</div>
-              <div className="tooltip-book-author">{currentBookDetails.author}</div>
-            </div>
-          </div>
-        ) : betweenBooksActive ? null : (
-          <>
-            <div className="tooltip-row">
-              <span className="tooltip-label">Title</span>
-              <span>{currentBookDetails?.title}</span>
-            </div>
-            <div className="tooltip-row">
-              <span className="tooltip-label">Author</span>
-              <span>{currentBookDetails?.author}</span>
-            </div>
+            {!betweenBooksActive && currentBookDetails && renderBookCard({
+              title: currentBookDetails.title,
+              author: currentBookDetails.author,
+              imageData: currentBookDetails.imageData,
+              length: currentBookDetails.totalProgress > 0
+                ? `${formatProgressInput(currentBookDetails.totalProgress, currentBookDetails.progressMode)}${currentBookDetails.progressMode === 'audio' ? '' : ' pages'}`
+                : undefined,
+              progress: currentBookDetails.totalProgress > 0 || currentBookDetails.currentProgress > 0
+                ? `${formatProgressDisplay(currentBookDetails.currentProgress, currentBookDetails.totalProgress, currentBookDetails.progressMode)}${formatProgressPercent(currentBookDetails.currentProgress, currentBookDetails.totalProgress) ? ` (${formatProgressPercent(currentBookDetails.currentProgress, currentBookDetails.totalProgress)})` : ''}`
+                : undefined,
+              remarkLabel: 'Feeling',
+              remarkDisplayLabel: "How I'm feeling so far",
+              remark: currentBookDetails.feeling,
+              rating: currentBookDetails.currentRating,
+              bookLikeCount: likeCount,
+              bookLiked: alreadyLiked,
+              bookLikeDisabled: likeDisabled,
+              onBookLike: (event) => toggleBookLikeFromTooltip(event, reader.username, safeBookIndex, currentBookDetails),
+              remarkLikeCount: normalizeLikeCount(matchingPolledBook?.feeling === currentBookDetails.feeling ? matchingPolledBook?.feelingLikeCount : currentBookDetails.feelingLikeCount),
+              remarkLiked: feelingAlreadyLiked,
+              remarkLikeDisabled: !profile || profile.isObserver || pendingFeelingLikeKey !== null,
+              onRemarkLike: currentBookDetails.feeling?.trim()
+                ? (event) => toggleFeelingLike(event, reader, safeBookIndex, currentBookDetails)
+                : undefined,
+              navigation: {
+                position: availableBookIndices.indexOf(safeBookIndex) + 1,
+                total: availableBookIndices.length,
+                previous: () => changeBook(-1),
+                next: () => changeBook(1),
+              },
+              onChat: profile && !profile.isObserver && reader.username !== profile.username
+                ? (event) => startChatAbout(event, reader, currentBookDetails.title)
+                : undefined,
+            })}
           </>
         )}
-        {!betweenBooksActive && (
-          <div className="tooltip-row">
-            <span className="tooltip-label">{progressLabel(currentBookDetails?.progressMode ?? 'pages')}</span>
-            <span>
-              {formatProgressDisplay(currentBookDetails?.currentProgress ?? 0, currentBookDetails?.totalProgress ?? 0, currentBookDetails?.progressMode ?? 'pages')}
-              {formatProgressPercent(currentBookDetails?.currentProgress ?? 0, currentBookDetails?.totalProgress ?? 0) && (
-                <span className="progress-percent">{formatProgressPercent(currentBookDetails?.currentProgress ?? 0, currentBookDetails?.totalProgress ?? 0)}</span>
-              )}
-            </span>
+        {!isAboutMeOpen && (hasRecommendations || hasTbrBooks) && (
+          <div className="reader-popup-books">
+            {isBookListOpen && renderBookListCard()}
           </div>
         )}
-        {!betweenBooksActive && currentBookDetails?.feeling?.trim() && (
-          <div className="tooltip-book-feeling">
-            <span className="tooltip-book-feeling-text">{currentBookDetails.feeling}</span>
-            <span className="tooltip-feeling-like">
-              <button
-                type="button"
-                className={`tooltip-like-button ${feelingAlreadyLiked ? 'tooltip-like-button-done' : ''}`}
-                onClick={(event) => toggleFeelingLike(event, reader, safeBookIndex, currentBookDetails)}
-                disabled={!profile || profile.isObserver || pendingFeelingLikeKey !== null}
-                aria-label={feelingAlreadyLiked ? 'Unlike this feeling' : 'Like this feeling'}
-                aria-pressed={feelingAlreadyLiked}
-                title={feelingAlreadyLiked ? 'Unlike this feeling' : 'Like this feeling'}
-              >
-                {feelingAlreadyLiked ? '♥' : '♡'}
-              </button>
-              <span className="tooltip-like-count" aria-live="polite">{normalizeLikeCount(matchingPolledBook?.feeling === currentBookDetails.feeling ? matchingPolledBook.feelingLikeCount : currentBookDetails.feelingLikeCount)}</span>
-            </span>
-          </div>
-        )}
-        {!betweenBooksActive && reader.books?.[safeBookIndex]?.currentRating !== undefined && (
-          <div className="tooltip-rating-only">
-            {renderRatingStars(reader.books[safeBookIndex].currentRating ?? 0)}
-          </div>
-        )}
-          </>
-        )}
-        {profile && (hasAboutMe || (reader.username !== profile.username && !profile.isObserver)) && (
+        {profile && (
           <div className="tooltip-actions">
-            <div className="tooltip-chat-row">
-              {hasAboutMe && (
-                <button
-                  type="button"
-                  className="tooltip-chat-button"
-                  aria-expanded={isAboutMeOpen}
-                  onClick={() => {
-                    const closing = isAboutMeOpen;
-                    setAboutMePopupUsername(closing ? null : reader.username);
-                    if (closing) {
-                      setRecommendationPopupUsername(null);
-                      setTbrPopupUsername(null);
-                    }
-                  }}
-                >
-                  {isAboutMeOpen ? 'Book info' : 'About me'}
-                </button>
-              )}
-              {!profile.isObserver && reader.username !== profile.username && (
-                <button
-                  type="button"
-                  className="tooltip-chat-button tooltip-book-chat-button"
-                  onClick={(event) => startChatAbout(event, reader, currentBookDetails?.title ?? '')}
-                  disabled={betweenBooksActive || !currentBookDetails?.title.trim()}
-                  aria-label={`Chat about ${currentBookDetails?.title || 'this current book'}`}
-                  title={`Chat about ${currentBookDetails?.title || 'this current book'}`}
-                >
-                  💬
-                </button>
-              )}
-            </div>
             {hasAboutMe && isAboutMeOpen && (
               <div className="about-me-popup" role="dialog" aria-label={`${reader.username}'s About me`}>
                 <div className="about-me-popup-header">
@@ -4036,97 +4254,64 @@ function App() {
                     <span className="reading-goal-progress-label">{readingProgress}%</span>
                   </div>
                 )}
-                {(hasRecommendations || hasTbrBooks) && (
-                  <div className="reader-popup-books">
-                    <div className="reader-popup-list-controls">
-                      {hasTbrBooks && (
-                        <button type="button" className={`reader-recommendations-heading${tbrPopupUsername === reader.username ? ' reader-list-toggle-active' : ''}`} aria-expanded={tbrPopupUsername === reader.username} onClick={() => {
-                          const opening = tbrPopupUsername !== reader.username;
-                          setTbrPopupUsername(opening ? reader.username : null);
-                          if (opening) setRecommendationPopupUsername(null);
-                        }}>
-                          TBR ({tbrBooks.length})
-                        </button>
-                      )}
-                      {hasRecommendations && (
-                        <button type="button" className={`reader-recommendations-heading${recommendationPopupUsername === reader.username ? ' reader-list-toggle-active' : ''}`} aria-expanded={recommendationPopupUsername === reader.username} onClick={() => {
-                          const opening = recommendationPopupUsername !== reader.username;
-                          setRecommendationPopupUsername(opening ? reader.username : null);
-                          if (opening) setTbrPopupUsername(null);
-                        }}>
-                          Recs ({recommendations.length})
-                        </button>
-                      )}
-                    </div>
-                    {recommendationPopupUsername === reader.username && recommendationForPopup && (
-                      <div className="reader-recommendations-viewer" role="region" aria-label={`${reader.username}'s book recommendations`}>
-                        <div className="reader-recommendations-navigation">
-                          <button type="button" className="tooltip-book-nav-button" aria-label="Previous recommendation" title="Previous recommendation" onClick={() => setRecommendationPopupIndex((index) => (index - 1 + recommendations.length) % recommendations.length)}>‹</button>
-                          <span aria-live="polite">{recommendationForPopup.listIndex} / {storedRecommendations.length}</span>
-                          <button type="button" className="tooltip-book-nav-button" aria-label="Next recommendation" title="Next recommendation" onClick={() => setRecommendationPopupIndex((index) => (index + 1) % recommendations.length)}>›</button>
-                        </div>
-                        {recommendationForPopup.imageData && <img className="reader-recommendation-cover" src={recommendationForPopup.imageData} alt={`Cover of ${recommendationForPopup.title || 'recommended book'}`} />}
-                        <strong className="reader-recommendation-title">{recommendationForPopup.title || 'Untitled book'}</strong>
-                        {recommendationForPopup.author && <span className="reader-recommendation-author">{recommendationForPopup.author}</span>}
-                        {recommendationForPopup.length && <span className="reader-recommendation-length">{recommendationForPopup.length} pages</span>}
-                        {recommendationForPopup.rating > 0 && <div className="reader-recommendation-rating">{renderRatingStars(recommendationForPopup.rating)}</div>}
-                        {recommendationForPopup.bookReview.trim() && <p className="reader-recommendation-review">{recommendationForPopup.bookReview}</p>}
-                        {!profile.isObserver && reader.username !== profile.username && (
-                          <div className="reader-book-chat-footer">
-                            <button
-                              type="button"
-                              className="tooltip-chat-button tooltip-book-chat-button"
-                              onClick={(event) => startChatAbout(event, reader, recommendationForPopup.title)}
-                              aria-label={`Chat about ${recommendationForPopup.title}`}
-                              title={`Chat about ${recommendationForPopup.title}`}
-                            >
-                              💬
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                    {tbrPopupUsername === reader.username && (
-                      <div className="reader-tbr-viewer" role="region" aria-label={`${reader.username}'s to-be-read books`}>
-                        {tbrBookForPopup && (
-                          <>
-                            <div className="reader-recommendations-navigation">
-                              <button type="button" className="tooltip-book-nav-button" aria-label="Previous TBR book" title="Previous TBR book" onClick={() => setTbrPopupIndex((index) => (index - 1 + tbrBooks.length) % tbrBooks.length)}>‹</button>
-                              <span aria-live="polite">{safeTbrPopupIndex + 1} / {tbrBooks.length}</span>
-                              <button type="button" className="tooltip-book-nav-button" aria-label="Next TBR book" title="Next TBR book" onClick={() => setTbrPopupIndex((index) => (index + 1) % tbrBooks.length)}>›</button>
-                            </div>
-                            <article className="reader-tbr-book">
-                              <div className="reader-tbr-book-main">
-                                {tbrBookForPopup.imageData && <img className="reader-tbr-cover" src={tbrBookForPopup.imageData} alt={`Cover of ${tbrBookForPopup.title}`} />}
-                                <div className="reader-tbr-book-details">
-                                  <strong>{tbrBookForPopup.title}</strong>
-                                  {tbrBookForPopup.author && <span>{tbrBookForPopup.author}</span>}
-                                </div>
-                              </div>
-                              {tbrBookForPopup.length && <span className="reader-recommendation-length reader-tbr-book-length">{tbrBookForPopup.length} pages</span>}
-                              {tbrBookForPopup.reason && <p className="reader-tbr-book-reason">{tbrBookForPopup.reason}</p>}
-                              {!profile.isObserver && reader.username !== profile.username && (
-                                <div className="reader-book-chat-footer">
-                                  <button
-                                    type="button"
-                                    className="tooltip-chat-button tooltip-book-chat-button"
-                                    onClick={(event) => startChatAbout(event, reader, tbrBookForPopup.title)}
-                                    aria-label={`Chat about ${tbrBookForPopup.title}`}
-                                    title={`Chat about ${tbrBookForPopup.title}`}
-                                  >
-                                    💬
-                                  </button>
-                                </div>
-                              )}
-                            </article>
-                          </>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
               </div>
             )}
+            <div className="tooltip-book-action-row" aria-label="Reader actions">
+              <button
+                type="button"
+                className={`tooltip-book-action-button${availableBookIndices.length > 0 && !isAboutMeOpen && !isBookListOpen ? ' tooltip-book-action-active' : ''}`}
+                aria-pressed={availableBookIndices.length > 0 && !isAboutMeOpen && !isBookListOpen}
+                disabled={availableBookIndices.length === 0}
+                onClick={() => {
+                  setAboutMePopupUsername(null);
+                  setRecommendationPopupUsername(null);
+                  setTbrPopupUsername(null);
+                }}
+              >
+                CR ({availableBookIndices.length})
+              </button>
+              <button
+                type="button"
+                className={`tooltip-book-action-button${tbrPopupUsername === reader.username ? ' tooltip-book-action-active' : ''}`}
+                aria-pressed={tbrPopupUsername === reader.username}
+                disabled={!hasTbrBooks}
+                onClick={() => {
+                  const opening = tbrPopupUsername !== reader.username;
+                  setTbrPopupUsername(opening ? reader.username : null);
+                  setRecommendationPopupUsername(null);
+                  setAboutMePopupUsername(null);
+                }}
+              >
+                TBR ({tbrBooks.length})
+              </button>
+              <button
+                type="button"
+                className={`tooltip-book-action-button${recommendationPopupUsername === reader.username ? ' tooltip-book-action-active' : ''}`}
+                aria-pressed={recommendationPopupUsername === reader.username}
+                disabled={!hasRecommendations}
+                onClick={() => {
+                  const opening = recommendationPopupUsername !== reader.username;
+                  setRecommendationPopupUsername(opening ? reader.username : null);
+                  setTbrPopupUsername(null);
+                  setAboutMePopupUsername(null);
+                }}
+              >
+                Recs ({recommendations.length})
+              </button>
+              <button
+                type="button"
+                className={`tooltip-book-action-button${isAboutMeOpen ? ' tooltip-book-action-active' : ''}`}
+                aria-pressed={isAboutMeOpen}
+                disabled={!hasAboutMe}
+                onClick={() => {
+                  setAboutMePopupUsername(isAboutMeOpen ? null : reader.username);
+                  setRecommendationPopupUsername(null);
+                  setTbrPopupUsername(null);
+                }}
+              >
+                About me
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -4535,7 +4720,7 @@ function App() {
               <img className="login-link-threads-icon" src={`${import.meta.env.BASE_URL}Threads.webp`} alt="" />
             </a>
             <a
-              href="https://readingisalifestyle.com"
+              href="https://virtualreadingworld.com/max"
               target="_blank"
               rel="noreferrer"
               aria-label="Open home page"
@@ -4664,7 +4849,7 @@ function App() {
               <div
                 className={`avatar-wrapper current-reader ${avatarPosition.x > sceneWidth - 220 ? 'avatar-name-left' : ''}`}
                 style={{
-                  left: `${Math.min(Math.max(avatarPosition.x > sceneWidth - 220 ? avatarPosition.x - 170 : avatarPosition.x, 0), sceneWidth - 120)}px`,
+                  left: `${avatarWrapperLeft(avatarPosition.x, sceneWidth)}px`,
                   top: `${avatarPosition.y}px`,
                 }}
                 onMouseEnter={() => handleAvatarMouseEnter(profile.username)}
@@ -4673,9 +4858,6 @@ function App() {
               >
                 <div className="avatar-anchor">
                   <div className={`avatar ${profile.isGhost ? 'avatar-ghost' : ''}`}>
-                    {activeTooltipUsername === profile.username && !isReaderBetweenBooks(profile) && (
-                      renderReaderTooltip(profile, currentTooltipPlacement)
-                    )}
                     {renderAvatarContent(profile, profile.isObserver ? '👀' : '📚')}
                     {renderReadingTimeBadge(profile)}
                     {isReaderBetweenBooks(profile) ? (
@@ -4706,6 +4888,9 @@ function App() {
                   </div>
                   <div className={`avatar-name ${profile.isGhost ? 'avatar-name-ghost' : ''}`}>{formatReaderBadgeLabel(profile.username, profile.status)}{renderStatusLike(profile, true)}</div>
                 </div>
+                {activeTooltipUsername === profile.username && !isReaderBetweenBooks(profile) && (
+                  renderReaderTooltip(profile, currentTooltipPlacement, avatarPosition)
+                )}
               </div>
             )}
             {otherReaders.map((reader) => {
@@ -4717,7 +4902,7 @@ function App() {
                   key={reader.username}
                   className={`avatar-wrapper remote-avatar ${isNearRightEdge ? 'avatar-name-left' : ''}`}
                   style={{
-                    left: `${Math.min(Math.max(isNearRightEdge ? renderedPosition.x - 170 : renderedPosition.x, 0), sceneWidth - 120)}px`,
+                    left: `${avatarWrapperLeft(renderedPosition.x, sceneWidth)}px`,
                     top: `${renderedPosition.y}px`,
                   }}
                   onMouseEnter={() => handleAvatarMouseEnter(reader.username)}
@@ -4726,9 +4911,6 @@ function App() {
                 >
                   <div className="avatar-anchor">
                     <div className={`avatar remote-avatar-badge ${activeTooltipUsername === reader.username ? 'avatar-hovered' : ''} ${reader.isGhost ? 'avatar-ghost' : ''}`}>
-                      {activeTooltipUsername === reader.username && !isReaderBetweenBooks(reader) && (
-                        renderReaderTooltip(reader, tooltipPlacement)
-                      )}
                       {renderAvatarContent(reader, '📖')}
                       {renderReadingTimeBadge(reader)}
                       {isReaderBetweenBooks(reader) ? (
@@ -4741,6 +4923,9 @@ function App() {
                     </div>
                     <div className={`avatar-name remote-avatar-name ${reader.isGhost ? 'avatar-name-ghost' : ''}`}>{formatReaderBadgeLabel(reader.username, reader.status)}{renderStatusLike(reader, false)}</div>
                   </div>
+                  {activeTooltipUsername === reader.username && !isReaderBetweenBooks(reader) && (
+                    renderReaderTooltip(reader, tooltipPlacement, renderedPosition)
+                  )}
                 </div>
               );
             })}
@@ -5180,7 +5365,7 @@ function App() {
                           </p>
                         </div>
                         <div className="profile-field book-feeling-field">
-                          <label htmlFor="bookFeeling">How are you feeling about this book?</label>
+                          <label htmlFor="bookFeeling">How I'm feeling about the book so far</label>
                           <input
                             id="bookFeeling"
                             type="text"
@@ -6144,7 +6329,7 @@ function App() {
               <img className="login-link-threads-icon" src={`${import.meta.env.BASE_URL}Threads.webp`} alt="" />
             </a>
             <a
-              href="https://readingisalifestyle.com"
+              href="https://virtualreadingworld.com/max"
               target="_blank"
               rel="noreferrer"
               aria-label="Open home page"

@@ -280,6 +280,8 @@ export type ProfileBookRecommendation = {
   length: string;
   bookReview: string;
   rating: number;
+  likeCount?: number;
+  reviewLikeCount?: number;
 };
 
 export type ProfileTbrBook = {
@@ -288,6 +290,8 @@ export type ProfileTbrBook = {
   imageData?: string;
   length: string;
   reason: string;
+  likeCount?: number;
+  reasonLikeCount?: number;
 };
 
 export type BulletinPost = {
@@ -977,6 +981,8 @@ function parseRecommendationsData(value: unknown): ProfileBookRecommendation[] {
       length: normalizeRecommendationLength(source.length),
       bookReview: typeof source.bookReview === 'string' ? source.bookReview.slice(0, 1000) : '',
       rating: normalizeRating(source.rating),
+      ...(source.likeCount !== undefined ? { likeCount: normalizeLikeCount(source.likeCount) } : {}),
+      ...(source.reviewLikeCount !== undefined ? { reviewLikeCount: normalizeLikeCount(source.reviewLikeCount) } : {}),
     };
   });
 }
@@ -1002,6 +1008,8 @@ function parseTbrBooksData(value: unknown): ProfileTbrBook[] {
       imageData: normalizeBulletinImageData(book.imageData),
       length: normalizeRecommendationLength(book.length),
       reason: typeof book.reason === 'string' ? book.reason.replace(/[\r\n]+/g, ' ').slice(0, 160) : '',
+      ...(book.likeCount !== undefined ? { likeCount: normalizeLikeCount(book.likeCount) } : {}),
+      ...(book.reasonLikeCount !== undefined ? { reasonLikeCount: normalizeLikeCount(book.reasonLikeCount) } : {}),
     };
   });
 }
