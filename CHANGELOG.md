@@ -2,6 +2,18 @@
 
 This project uses Semantic Versioning. Update `VERSION` and add an entry here before each cloud release.
 
+## 0.1.40 - 2027-01-01
+
+- Resize Forum and Chat uploads to fit the image data limit, and reject oversized payloads instead of truncating image data.
+- Show a format icon on Current Reads tooltip cards and allow Admin to remove active ghost readers from the scene.
+
+## 0.1.39 - 2026-12-31
+
+- Add a separate private mailbox with unread scene notifications, replies, and two-day message retention.
+- Acknowledge incoming mail from the scene notification and show retained mailbox messages in loopback-only Admin diagnostics.
+- Expand Admin profile diagnostics with separate current-read, TBR, recommendation, and profile-info columns.
+- Refine mailbox callout presentation and add a subtle reader attribution to the login and main app header.
+
 ## 0.1.38 - 2026-12-30
 
 - Standardize book-card field typography and right-align title and author text when a cover is shown.

@@ -44,6 +44,7 @@ const DEFAULT_NORMALIZED_POSITION = { x: 0.5, y: 0.5 };
 const POSITION_SCALE = 10000;
 const BETWEEN_BOOKS_INDEX = 4;
 const BOOK_SLOT_COUNT = 4;
+const MAX_FORUM_IMAGE_DATA_URL_LENGTH = 1_500_000;
 const BETWEEN_BOOKS_TITLE = 'Between books';
 const BULLETIN_CHAT_CONTEXT_PREFIX = '[Bulletin reply] ';
 const STATUS_CHAT_CONTEXT_PREFIX = '[Status reply] ';
@@ -251,6 +252,17 @@ type ChatPing = {
   bookTitle: string;
   createdAt: number;
 };
+
+type MailboxMessage = {
+  messageId: string;
+  fromUsername: string;
+  toUsername: string;
+  text: string;
+  createdAt: number;
+  readAt: number | null;
+};
+
+type MailboxView = 'inbox' | 'sent';
 
 type SceneOption = {
   label: string;
@@ -586,6 +598,7 @@ function resizeImageDataUrl(
     targetHeight?: number;
     outputType?: 'image/png' | 'image/jpeg';
     quality?: number;
+    maxDataUrlLength?: number;
     backgroundColor?: string;
     horizontalAlign?: 'left' | 'center';
     padToBounds?: boolean;
@@ -605,33 +618,48 @@ function resizeImageDataUrl(
         const targetWidth = Math.max(1, Math.round(options.targetWidth ?? 180));
         const targetHeight = Math.max(1, Math.round(options.targetHeight ?? 180));
         const scale = Math.min(targetWidth / image.width, targetHeight / image.height);
-        const width = Math.max(1, Math.round(image.width * scale));
-        const height = Math.max(1, Math.round(image.height * scale));
+        let width = Math.max(1, Math.round(image.width * scale));
+        let height = Math.max(1, Math.round(image.height * scale));
         const canvas = document.createElement('canvas');
         const padded = options.padToBounds !== false;
-        canvas.width = padded ? targetWidth : width;
-        canvas.height = padded ? targetHeight : height;
-        const context = canvas.getContext('2d');
-        if (!context) {
-          resolve(result);
-          return;
-        }
-
-        context.clearRect(0, 0, canvas.width, canvas.height);
-        if (options.backgroundColor && padded) {
-          context.fillStyle = options.backgroundColor;
-          context.fillRect(0, 0, canvas.width, canvas.height);
-        }
-
-        const offsetX = padded
-          ? (options.horizontalAlign === 'left' ? 0 : Math.round((targetWidth - width) / 2))
-          : 0;
-        const offsetY = padded ? Math.round((targetHeight - height) / 2) : 0;
-        context.drawImage(image, offsetX, offsetY, width, height);
-
         const outputType = options.outputType ?? (file.type === 'image/png' ? 'image/png' : 'image/jpeg');
         const quality = Number.isFinite(options.quality) ? Math.min(1, Math.max(0.1, Number(options.quality))) : 0.82;
-        resolve(canvas.toDataURL(outputType, quality));
+        const maxDataUrlLength = options.maxDataUrlLength ?? Number.POSITIVE_INFINITY;
+        let dataUrl = '';
+
+        while (true) {
+          canvas.width = padded ? targetWidth : width;
+          canvas.height = padded ? targetHeight : height;
+          const context = canvas.getContext('2d');
+          if (!context) {
+            reject(new Error('Image could not be resized.'));
+            return;
+          }
+
+          context.clearRect(0, 0, canvas.width, canvas.height);
+          if (options.backgroundColor && padded) {
+            context.fillStyle = options.backgroundColor;
+            context.fillRect(0, 0, canvas.width, canvas.height);
+          }
+
+          const offsetX = padded
+            ? (options.horizontalAlign === 'left' ? 0 : Math.round((targetWidth - width) / 2))
+            : 0;
+          const offsetY = padded ? Math.round((targetHeight - height) / 2) : 0;
+          context.drawImage(image, offsetX, offsetY, width, height);
+          dataUrl = canvas.toDataURL(outputType, quality);
+          if (dataUrl.length <= maxDataUrlLength) {
+            resolve(dataUrl);
+            return;
+          }
+          if (padded || Math.max(width, height) <= 128) {
+            reject(new Error('Image is too detailed to fit the upload size limit. Try a smaller image.'));
+            return;
+          }
+
+          width = Math.max(1, Math.round(width * 0.85));
+          height = Math.max(1, Math.round(height * 0.85));
+        }
       };
       image.onerror = () => reject(new Error('Image could not be processed.'));
       image.src = result;
@@ -1062,6 +1090,12 @@ function App() {
   const [pendingBookListLikeKey, setPendingBookListLikeKey] = useState<string | null>(null);
   const [bulletinPosts, setBulletinPosts] = useState<BulletinPost[]>([]);
   const [unreadBulletinPostKeys, setUnreadBulletinPostKeys] = useState<Set<string>>(new Set());
+  const [mailboxMessages, setMailboxMessages] = useState<MailboxMessage[]>([]);
+  const [mailboxRecipient, setMailboxRecipient] = useState('');
+  const [mailboxDraft, setMailboxDraft] = useState('');
+  const [mailboxView, setMailboxView] = useState<MailboxView>('inbox');
+  const [isMailboxCollapsed, setIsMailboxCollapsed] = useState(true);
+  const [isSendingMailboxMessage, setIsSendingMailboxMessage] = useState(false);
   const [bulletinDraft, setBulletinDraft] = useState('');
   const [bulletinImageDraft, setBulletinImageDraft] = useState('');
   const [isPostingBulletin, setIsPostingBulletin] = useState(false);
@@ -1086,6 +1120,8 @@ function App() {
   const [isChatCollapsed, setIsChatCollapsed] = useState(false);
   const [chatPings, setChatPings] = useState<ChatPing[]>([]);
   const bulletinBoardRef = useRef<HTMLElement>(null);
+  const mailboxBoardRef = useRef<HTMLElement>(null);
+  const mailboxTextareaRef = useRef<HTMLTextAreaElement>(null);
   const bulletinPostTrackingRef = useRef<{ username: string; postKeys: Set<string> } | null>(null);
   const chatBoardRef = useRef<HTMLElement>(null);
   const chatFeedRef = useRef<HTMLDivElement>(null);
@@ -1275,6 +1311,9 @@ function App() {
       setChatMessages([]);
       setTodayChatReaders([]);
       setChatPings([]);
+      setMailboxMessages([]);
+      setMailboxRecipient('');
+      setMailboxDraft('');
       setChatDraft('');
       setChatTarget(null);
       setChatImageDraft('');
@@ -2172,6 +2211,54 @@ function App() {
       .catch(() => undefined);
   };
 
+  const loadMailboxMessages = (name: string) => {
+    fetch(apiUrl(`/api/mail/messages/${encodeURIComponent(name)}?ts=${Date.now()}`), { cache: 'no-store' })
+      .then((response) => {
+        if (!response.ok) throw new Error('Unable to load mailbox');
+        return response.json();
+      })
+      .then((data: unknown) => {
+        if (!data || !Array.isArray((data as { messages?: unknown[] }).messages)) return;
+        const nextMessages = (data as { messages: Array<Record<string, unknown>> }).messages
+          .filter((message) => typeof message?.messageId === 'string'
+            && typeof message?.fromUsername === 'string'
+            && typeof message?.toUsername === 'string'
+            && typeof message?.text === 'string')
+          .map((message): MailboxMessage => ({
+            messageId: String(message.messageId),
+            fromUsername: String(message.fromUsername),
+            toUsername: String(message.toUsername),
+            text: String(message.text),
+            createdAt: Number(message.createdAt) || 0,
+            readAt: message.readAt === null || message.readAt === undefined ? null : Number(message.readAt) || 0,
+          }));
+        if (profileRef.current?.username.toLowerCase() !== name.toLowerCase()) return;
+        setMailboxMessages((current) => {
+          const currentMessages = new Map(current.map((message) => [message.messageId, message]));
+          return nextMessages.map((message) => {
+            const existing = currentMessages.get(message.messageId);
+            return existing?.readAt !== null && existing?.readAt !== undefined
+              ? { ...message, readAt: existing.readAt }
+              : message;
+          });
+        });
+      })
+      .catch(() => undefined);
+  };
+
+  useEffect(() => {
+    if (!profile?.username || profile.isObserver) {
+      setMailboxMessages([]);
+      return;
+    }
+
+    const username = profile.username;
+    const load = () => loadMailboxMessages(username);
+    load();
+    const interval = window.setInterval(load, 30000);
+    return () => window.clearInterval(interval);
+  }, [profile?.username, profile?.isObserver]);
+
   const refreshSceneData = (usernameOverride?: string) => {
     void loadActiveReaderLimit();
     void loadObserverCount();
@@ -2849,23 +2936,9 @@ function App() {
     }
   };
 
-  const handleAvatarMouseEnter = (username: string) => {
-    if (typeof window !== 'undefined' && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
-      if (pinnedReaderUsername && pinnedReaderUsername !== username) {
-        return;
-      }
-      setHoveredReaderUsername(username);
-    }
-  };
+  const handleAvatarMouseEnter = (_username: string) => undefined;
 
-  const handleAvatarMouseLeave = (username: string) => {
-    if (typeof window !== 'undefined' && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
-      if (pinnedReaderUsername === username) {
-        return;
-      }
-      setHoveredReaderUsername((current) => (current === username ? null : current));
-    }
-  };
+  const handleAvatarMouseLeave = (_username: string) => undefined;
 
   const handleAvatarClick = (event: React.MouseEvent<HTMLDivElement>, username: string) => {
     event.preventDefault();
@@ -2932,6 +3005,36 @@ function App() {
 
   // Recipients for the chat dropdown: people who wrote to you, readers here now, then anyone else in today's chat.
   const chatMe = profile?.username ?? '';
+  const mailboxUnreadCount = mailboxMessages.filter((message) => (
+    message.toUsername.toLowerCase() === chatMe.toLowerCase() && message.readAt === null
+  )).length;
+  const mailboxRecipientMap = new Map<string, ChatReader>();
+  for (const reader of [...todayChatReaders, ...otherReaders]) {
+    if (reader.username && reader.username.toLowerCase() !== chatMe.toLowerCase()) {
+      mailboxRecipientMap.set(reader.username.toLowerCase(), {
+        username: reader.username,
+        avatarIcon: reader.avatarIcon || '📚',
+        avatarImageData: reader.avatarImageData || '',
+      });
+    }
+  }
+  for (const message of mailboxMessages) {
+    const otherUsername = message.fromUsername.toLowerCase() === chatMe.toLowerCase()
+      ? message.toUsername
+      : message.fromUsername;
+    if (otherUsername && otherUsername.toLowerCase() !== chatMe.toLowerCase()) {
+      const key = otherUsername.toLowerCase();
+      if (!mailboxRecipientMap.has(key)) {
+        mailboxRecipientMap.set(key, { username: otherUsername, avatarIcon: '📚', avatarImageData: '' });
+      }
+    }
+  }
+  const mailboxRecipientOptions = Array.from(mailboxRecipientMap.values()).sort((first, second) => first.username.localeCompare(second.username));
+  const mailboxVisibleMessages = mailboxMessages.filter((message) => (
+    mailboxView === 'inbox'
+      ? message.toUsername.toLowerCase() === chatMe.toLowerCase()
+      : message.fromUsername.toLowerCase() === chatMe.toLowerCase()
+  )).slice().reverse();
   const chatAuthorAvatars = new Map<string, { avatarIcon: string; avatarImageData: string }>();
   const chatWroteToMe = new Set<string>();
   for (const entry of chatMessages) {
@@ -3418,6 +3521,7 @@ function App() {
         targetWidth: 960,
         targetHeight: 960,
         quality: 0.92,
+        maxDataUrlLength: MAX_FORUM_IMAGE_DATA_URL_LENGTH,
         padToBounds: false,
       });
       setBulletinImageDraft(dataUrl);
@@ -3446,6 +3550,48 @@ function App() {
       const unreadPost = board && Array.from(board.querySelectorAll<HTMLElement>('[data-board-post-key]'))
         .find((post) => post.dataset.boardPostKey === firstUnreadKey);
       (unreadPost ?? board)?.scrollIntoView({ behavior: 'smooth', block: unreadPost ? 'center' : 'start' });
+    });
+  };
+
+  const openMailboxFromScene = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (profile && !profile.isObserver) {
+      const unreadMessages = mailboxMessages.filter((message) => (
+        message.toUsername.toLowerCase() === profile.username.toLowerCase() && message.readAt === null
+      ));
+      if (unreadMessages.length > 0) {
+        const readAt = Date.now();
+        const unreadIds = new Set(unreadMessages.map((message) => message.messageId));
+        setMailboxMessages((current) => current.map((message) => (
+          unreadIds.has(message.messageId) ? { ...message, readAt } : message
+        )));
+        void Promise.all(unreadMessages.map(async (message) => {
+          try {
+            const response = await fetch(apiUrl(`/api/mail/messages/${encodeURIComponent(message.messageId)}/read?ts=${Date.now()}`), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ username: profile.username }),
+            });
+            return { messageId: message.messageId, succeeded: response.ok };
+          } catch {
+            return { messageId: message.messageId, succeeded: false };
+          }
+        })).then((results) => {
+          const failedIds = new Set(results.filter((result) => !result.succeeded).map((result) => result.messageId));
+          if (failedIds.size > 0) {
+            setMailboxMessages((current) => current.map((message) => (
+              failedIds.has(message.messageId) ? { ...message, readAt: null } : message
+            )));
+            setError('Unable to mark some mailbox messages as read.');
+          }
+        });
+      }
+    }
+    setMailboxView('inbox');
+    setIsMailboxCollapsed(false);
+    window.requestAnimationFrame(() => {
+      mailboxBoardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
   };
 
@@ -3605,6 +3751,67 @@ function App() {
     }
   };
 
+  const submitMailboxMessage = async (event?: React.FormEvent<HTMLFormElement>) => {
+    event?.preventDefault();
+    if (!profile || profile.isObserver || isSendingMailboxMessage) return;
+    const text = mailboxDraft.trim();
+    if (!mailboxRecipient || !text) return;
+
+    setIsSendingMailboxMessage(true);
+    try {
+      const response = await fetch(apiUrl(`/api/mail/messages?ts=${Date.now()}`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fromUsername: profile.username, toUsername: mailboxRecipient, text }),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) {
+        setError(data?.error || 'Unable to send private message.');
+        return;
+      }
+
+      setMailboxDraft('');
+      setMailboxView('sent');
+      loadMailboxMessages(profile.username);
+    } catch {
+      setError('Unable to reach backend.');
+    } finally {
+      setIsSendingMailboxMessage(false);
+    }
+  };
+
+  const markMailboxMessageAsRead = async (message: MailboxMessage) => {
+    if (!profile || profile.isObserver || message.readAt !== null) return;
+    try {
+      const response = await fetch(apiUrl(`/api/mail/messages/${encodeURIComponent(message.messageId)}/read?ts=${Date.now()}`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: profile.username }),
+      });
+      if (!response.ok) {
+        setError('Unable to mark this message as read.');
+        return;
+      }
+      const readAt = Date.now();
+      setMailboxMessages((current) => current.map((entry) => (
+        entry.messageId === message.messageId ? { ...entry, readAt } : entry
+      )));
+    } catch {
+      setError('Unable to reach backend.');
+    }
+  };
+
+  const replyToMailboxMessage = (message: MailboxMessage) => {
+    if (message.readAt === null) {
+      void markMailboxMessageAsRead(message);
+    }
+    setMailboxRecipient(message.fromUsername);
+    window.requestAnimationFrame(() => {
+      mailboxTextareaRef.current?.focus();
+      mailboxTextareaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  };
+
   const toggleStatusLike = async (event: React.MouseEvent<HTMLButtonElement>, reader: SceneReader) => {
     event.preventDefault();
     event.stopPropagation();
@@ -3752,6 +3959,7 @@ function App() {
         targetWidth: 960,
         targetHeight: 960,
         quality: 0.92,
+        maxDataUrlLength: MAX_FORUM_IMAGE_DATA_URL_LENGTH,
         padToBounds: false,
       });
       setChatImageDraft(dataUrl);
@@ -3996,6 +4204,7 @@ function App() {
     const renderBookCard = (card: {
       title: string;
       author: string;
+      format?: BookFormat;
       imageData?: string;
       length?: string;
       progress?: string;
@@ -4022,6 +4231,16 @@ function App() {
               <span aria-live="polite">{card.navigation.position} / {card.navigation.total}</span>
               <button type="button" className="tooltip-book-nav-button" aria-label="Next book" title="Next book" onClick={card.navigation.next} disabled={card.navigation.total < 2}>›</button>
             </div>
+          )}
+          {card.format && (
+            <span
+              className="tooltip-book-format-icon"
+              role="img"
+              aria-label={`Format: ${BOOK_FORMAT_OPTIONS.find((option) => option.value === card.format)?.label ?? 'Physical book'}`}
+              title={BOOK_FORMAT_OPTIONS.find((option) => option.value === card.format)?.label ?? 'Physical book'}
+            >
+              {formatBadgeEmoji(card.format)}
+            </span>
           )}
           <div className="tooltip-book-card-like">
             <button
@@ -4188,6 +4407,7 @@ function App() {
             {!betweenBooksActive && currentBookDetails && renderBookCard({
               title: currentBookDetails.title,
               author: currentBookDetails.author,
+              format: currentBookDetails.format,
               imageData: currentBookDetails.imageData,
               length: currentBookDetails.totalProgress > 0
                 ? `${formatProgressInput(currentBookDetails.totalProgress, currentBookDetails.progressMode)}${currentBookDetails.progressMode === 'audio' ? '' : ' pages'}`
@@ -4689,6 +4909,7 @@ function App() {
       <header>
         <h1>Virtual Reading World</h1>
         <p className="app-tagline">Choose your spot, update your status, and read.</p>
+        <p className="app-byline">Built for readers, by a reader · Max</p>
       </header>
 
       {!profile ? (
@@ -4857,7 +5078,8 @@ function App() {
                 onClick={(event) => handleAvatarClick(event, profile.username)}
               >
                 <div className="avatar-anchor">
-                  <div className={`avatar ${profile.isGhost ? 'avatar-ghost' : ''}`}>
+                  <div className="avatar-mail-anchor">
+                    <div className={`avatar ${profile.isGhost ? 'avatar-ghost' : ''}`}>
                     {renderAvatarContent(profile, profile.isObserver ? '👀' : '📚')}
                     {renderReadingTimeBadge(profile)}
                     {isReaderBetweenBooks(profile) ? (
@@ -4884,6 +5106,21 @@ function App() {
                         <span aria-hidden="true">🔔</span>
                         {chatPings.length > 1 && <span className="chat-bell-count">{chatPings.length}</span>}
                       </button>
+                    )}
+                    {mailboxUnreadCount > 0 && (
+                      <button
+                        type="button"
+                        className="mail-envelope-badge"
+                        title={`${mailboxUnreadCount} unread private ${mailboxUnreadCount === 1 ? 'message' : 'messages'}`}
+                        aria-label={`Open mailbox: ${mailboxUnreadCount} unread ${mailboxUnreadCount === 1 ? 'message' : 'messages'}`}
+                        onClick={openMailboxFromScene}
+                      >
+                        <span aria-hidden="true">📩</span>
+                      </button>
+                    )}
+                    </div>
+                    {mailboxUnreadCount > 0 && (
+                      <span className="mail-envelope-callout" aria-hidden="true">You&apos;ve got mail!</span>
                     )}
                   </div>
                   <div className={`avatar-name ${profile.isGhost ? 'avatar-name-ghost' : ''}`}>{formatReaderBadgeLabel(profile.username, profile.status)}{renderStatusLike(profile, true)}</div>
@@ -6220,6 +6457,111 @@ function App() {
               </div>
             )}
           </section>
+
+          {profile && !profile.isObserver && (
+            <section
+              ref={mailboxBoardRef}
+              className={`bulletin-board mailbox-board ${isMailboxCollapsed ? 'bulletin-board-collapsed' : ''}`}
+              aria-label="Private mailbox"
+            >
+              <div className="bulletin-board-header">
+                <div className="bulletin-board-header-main">
+                  <h3>Private Mailbox</h3>
+                  <p>Separate from public Chat and Forum; reader names are not verified. Messages are kept for two days.</p>
+                </div>
+                <button
+                  type="button"
+                  className="profile-collapse-button"
+                  onClick={() => setIsMailboxCollapsed((current) => !current)}
+                  aria-expanded={!isMailboxCollapsed}
+                  aria-controls="mailbox-board-body"
+                  aria-label={isMailboxCollapsed ? 'Open mailbox' : 'Close mailbox'}
+                  title={isMailboxCollapsed ? 'Open mailbox' : 'Close mailbox'}
+                >
+                  {isMailboxCollapsed ? '▢' : '—'}
+                </button>
+              </div>
+
+              {!isMailboxCollapsed && (
+                <div id="mailbox-board-body" className="mailbox-board-body">
+                  <div className="mailbox-tabs" role="tablist" aria-label="Mailbox folders">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={mailboxView === 'inbox'}
+                      className={mailboxView === 'inbox' ? 'mailbox-tab mailbox-tab-active' : 'mailbox-tab'}
+                      onClick={() => setMailboxView('inbox')}
+                    >
+                      Inbox{mailboxUnreadCount > 0 ? ` (${mailboxUnreadCount})` : ''}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={mailboxView === 'sent'}
+                      className={mailboxView === 'sent' ? 'mailbox-tab mailbox-tab-active' : 'mailbox-tab'}
+                      onClick={() => setMailboxView('sent')}
+                    >
+                      Sent
+                    </button>
+                  </div>
+
+                  <div className="mailbox-feed" role="feed" aria-live="polite">
+                    {mailboxVisibleMessages.length === 0 ? (
+                      <p className="mailbox-empty">{mailboxView === 'inbox' ? 'No messages in your inbox.' : 'No sent messages yet.'}</p>
+                    ) : mailboxVisibleMessages.map((message) => {
+                      const isIncoming = message.toUsername.toLowerCase() === profile.username.toLowerCase();
+                      const isUnread = isIncoming && message.readAt === null;
+                      return (
+                        <article key={message.messageId} className={`mailbox-message ${isUnread ? 'mailbox-message-unread' : ''}`}>
+                          <div className="mailbox-message-header">
+                            <strong>{isIncoming ? `From ${message.fromUsername}` : `To ${message.toUsername}`}</strong>
+                            <time dateTime={new Date(message.createdAt).toISOString()}>{formatRelativeTime(message.createdAt, browserNow)}</time>
+                          </div>
+                          <p className="mailbox-message-text">{message.text}</p>
+                          {isIncoming && (
+                            <div className="mailbox-message-actions">
+                              {isUnread && <span className="mailbox-unread-label">New</span>}
+                              <button type="button" onClick={() => replyToMailboxMessage(message)}>Reply</button>
+                            </div>
+                          )}
+                        </article>
+                      );
+                    })}
+                  </div>
+
+                  <form className="mailbox-composer" onSubmit={submitMailboxMessage}>
+                    <label htmlFor="mailboxRecipient">To</label>
+                    <select
+                      id="mailboxRecipient"
+                      value={mailboxRecipient}
+                      onChange={(event) => setMailboxRecipient(event.target.value)}
+                    >
+                      <option value="">Choose a reader</option>
+                      {mailboxRecipientOptions.map((reader) => (
+                        <option key={reader.username} value={reader.username}>{reader.username}</option>
+                      ))}
+                    </select>
+                    <label htmlFor="mailboxMessageText">Message</label>
+                    <textarea
+                      id="mailboxMessageText"
+                      ref={mailboxTextareaRef}
+                      value={mailboxDraft}
+                      onChange={(event) => setMailboxDraft(event.target.value)}
+                      maxLength={2000}
+                      rows={3}
+                      placeholder="Write a private note..."
+                    />
+                    <div className="mailbox-composer-actions">
+                      <span>{mailboxDraft.trim().length}/2000</span>
+                      <button type="submit" disabled={isSendingMailboxMessage || !mailboxRecipient || !mailboxDraft.trim()}>
+                        {isSendingMailboxMessage ? 'Sending…' : 'Send message'}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+            </section>
+          )}
 
           {expandedBulletinImage && (
             <div className="bulletin-image-modal" role="dialog" aria-modal="true" aria-label="Bulletin image viewer" onClick={() => setExpandedBulletinImage(null)}>

@@ -20,6 +20,33 @@ process.env.DATABASE_FILE = testDbFile;
   const profile = await db.createProfile('tester');
   assert.strictEqual(profile.username, 'tester');
 
+  const mailboxMessage = await db.createMailboxMessage({
+    fromUsername: 'tester',
+    toUsername: 'reader-two',
+    text: 'A private note about today’s book.',
+  });
+  assert.strictEqual(mailboxMessage.readAt, null);
+  assert.strictEqual((await db.listMailboxMessages('tester')).length, 1);
+  assert.strictEqual((await db.listMailboxMessages('reader-two'))[0].messageId, mailboxMessage.messageId);
+  assert.strictEqual((await db.listMailboxMessages('observer-only')).length, 0);
+  assert.strictEqual(await db.markMailboxMessageRead(mailboxMessage.messageId, 'tester'), false);
+  assert.strictEqual(await db.markMailboxMessageRead(mailboxMessage.messageId, 'reader-two'), true);
+  assert.ok((await db.listMailboxMessages('reader-two'))[0].readAt > 0);
+
+  const rawMailboxDatabase = new sqlite3.Database(testDbFile);
+  await new Promise((resolve, reject) => {
+    rawMailboxDatabase.run(
+      'UPDATE mailbox_messages SET created_at = ? WHERE message_id = ?',
+      [Date.now() - (48 * 60 * 60 * 1000) - 1, mailboxMessage.messageId],
+      (error) => {
+        rawMailboxDatabase.close();
+        if (error) reject(error);
+        else resolve();
+      },
+    );
+  });
+  assert.strictEqual((await db.listMailboxMessages('tester')).length, 0);
+
   const loginTimeUtc = Date.now();
   const avatarImageData = 'data:image/png;base64,' + 'A'.repeat(200000);
   const firstCover = 'data:image/png;base64,Zmlyc3Q=';
@@ -210,6 +237,23 @@ process.env.DATABASE_FILE = testDbFile;
   const statsAfterLeave = await db.getDailyVisitStats();
   assert.ok(statsAfterLeave.totalReadingMinutes >= 95);
 
+  const fullBulletinImageData = 'data:image/png;base64,' + 'C'.repeat(1400000);
+  const fullImagePost = await db.createDailyBulletinPost({
+    author: 'tester',
+    text: 'Image should be preserved intact.',
+    imageData: fullBulletinImageData,
+  });
+  assert.strictEqual(fullImagePost.imageData, fullBulletinImageData);
+  await db.deleteDailyBulletinPost(fullImagePost.postId);
+  await assert.rejects(
+    db.createDailyBulletinPost({
+      author: 'tester',
+      text: 'Oversized image should be rejected.',
+      imageData: 'data:image/png;base64,' + 'D'.repeat(1500000),
+    }),
+    /Image exceeds the maximum supported size/
+  );
+
   const bulletinImageData = 'data:image/jpeg;base64,' + 'B'.repeat(120000);
   const bulletinPost = await db.createDailyBulletinPost({
     author: 'tester',
@@ -244,6 +288,66 @@ process.env.DATABASE_FILE = testDbFile;
 
   const allProfiles = await db.listAllProfiles();
   assert.ok(allProfiles.some((entry) => entry.username === 'tester' && entry.totalPageCount === 800));
+
+  await db.createProfile('mail-recipient');
+  const { app } = require('../dist/index.js');
+  const apiServer = app.listen(0);
+  await new Promise((resolve) => apiServer.once('listening', resolve));
+  const apiAddress = apiServer.address();
+  const apiBase = `http://127.0.0.1:${apiAddress.port}`;
+  const apiMailText = 'Mailbox API test message, not public chat.';
+  const sentMailResponse = await fetch(`${apiBase}/api/mail/messages`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fromUsername: 'tester', toUsername: 'mail-recipient', text: apiMailText }),
+  });
+  assert.strictEqual(sentMailResponse.status, 201);
+  const sentMail = await sentMailResponse.json();
+
+  const inboxResponse = await fetch(`${apiBase}/api/mail/messages/mail-recipient`);
+  assert.strictEqual(inboxResponse.headers.get('cache-control'), 'private, no-store');
+  const inbox = await inboxResponse.json();
+  assert.strictEqual(inbox.unreadCount, 1);
+  assert.strictEqual(inbox.messages[0].text, apiMailText);
+
+  const publicChatResponse = await fetch(`${apiBase}/api/chat/messages`);
+  const publicChat = await publicChatResponse.json();
+  assert.strictEqual(JSON.stringify(publicChat).includes(apiMailText), false);
+
+  const readAsSenderResponse = await fetch(`${apiBase}/api/mail/messages/${sentMail.messageId}/read`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'tester' }),
+  });
+  assert.strictEqual(readAsSenderResponse.status, 404);
+  const readAsRecipientResponse = await fetch(`${apiBase}/api/mail/messages/${sentMail.messageId}/read`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'mail-recipient' }),
+  });
+  assert.strictEqual(readAsRecipientResponse.status, 200);
+
+  const oversizedForumResponse = await fetch(`${apiBase}/api/bulletin/posts`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      author: 'tester',
+      text: 'Oversized image should not be truncated.',
+      imageData: 'data:image/png;base64,' + 'E'.repeat(1500000),
+    }),
+  });
+  assert.strictEqual(oversizedForumResponse.status, 400);
+  assert.match((await oversizedForumResponse.json()).error, /maximum supported size/);
+
+  const diagnosticsResponse = await fetch(`${apiBase}/api/admin/diagnostics`);
+  assert.strictEqual(diagnosticsResponse.status, 200);
+  assert.strictEqual(diagnosticsResponse.headers.get('cache-control'), 'no-store');
+  const diagnostics = await diagnosticsResponse.json();
+  assert.strictEqual(diagnostics.mailboxMessages.length, 1);
+  assert.strictEqual(diagnostics.mailboxMessages[0].text, apiMailText);
+  assert.strictEqual(diagnostics.mailboxMessages[0].fromUsername, 'tester');
+  assert.strictEqual(diagnostics.mailboxMessages[0].toUsername, 'mail-recipient');
+  await new Promise((resolve, reject) => apiServer.close((error) => (error ? reject(error) : resolve())));
 
   console.log('sqlite smoke test passed');
 })().catch((error) => {

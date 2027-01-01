@@ -7,7 +7,7 @@ import path from 'node:path';
 
 dotenv.config();
 
-const { ensureSchema, getProfile, getProfileReadOnly, createProfile, updateProfile, listProfiles, listAllProfiles, getActiveProfileCount, getActiveReaderLimit, setActiveReaderLimit, resetActiveReaders, listDailyBulletinPosts, createDailyBulletinPost, setDailyBulletinPostLike, deleteDailyBulletinPost, deleteDailyBulletinPostByAuthor, resetDailyBulletinBoard, getDailyVisitStats, recordDailyVisit, getTopDailyReaders, recordLoginStreak, listReaderStreaks, recordReaderDevice, listReaderDevices, deleteReaderCompletely, enterGhostMode, reactivateFromGhost, listChatMessages, listTodayChatReaders, createChatMessage, deleteChatMessageByAuthor, deleteChatMessage, setChatMessageLike, setProfileStatusLike, createChatPing, listChatPings, clearChatPings, maintainChatRetention, dbType } = require('./db') as typeof import('./db');
+const { ensureSchema, getProfile, getProfileReadOnly, createProfile, updateProfile, listProfiles, listAllProfiles, getActiveProfileCount, getActiveReaderLimit, setActiveReaderLimit, resetActiveReaders, listDailyBulletinPosts, createDailyBulletinPost, setDailyBulletinPostLike, deleteDailyBulletinPost, deleteDailyBulletinPostByAuthor, resetDailyBulletinBoard, getDailyVisitStats, recordDailyVisit, getTopDailyReaders, recordLoginStreak, listReaderStreaks, recordReaderDevice, listReaderDevices, deleteReaderCompletely, enterGhostMode, reactivateFromGhost, listChatMessages, listTodayChatReaders, createChatMessage, deleteChatMessageByAuthor, deleteChatMessage, setChatMessageLike, setProfileStatusLike, createChatPing, listChatPings, clearChatPings, maintainChatRetention, listMailboxMessages, createMailboxMessage, markMailboxMessageRead, maintainMailboxRetention, dbType, listAllMailboxMessages } = require('./db') as typeof import('./db');
 
 export const app = express();
 const port = Number(process.env.PORT || 4000);
@@ -291,7 +291,7 @@ app.get('/api/admin/diagnostics', async (req, res) => {
   }
 
   try {
-    const [profiles, streaks, devices, dailyStats, topReaders, chatResult, bulletinPosts, activeReaders, activeReaderLimit] = await Promise.all([
+    const [profiles, streaks, devices, dailyStats, topReaders, chatResult, bulletinPosts, mailboxMessages, activeReaders, activeReaderLimit] = await Promise.all([
       listAllProfiles(),
       listReaderStreaks(),
       listReaderDevices(),
@@ -299,6 +299,7 @@ app.get('/api/admin/diagnostics', async (req, res) => {
       getTopDailyReaders(10),
       listChatMessages('', 0),
       listDailyBulletinPosts(),
+      listAllMailboxMessages(),
       getActiveProfileCount(),
       getActiveReaderLimit(),
     ]);
@@ -369,6 +370,7 @@ app.get('/api/admin/diagnostics', async (req, res) => {
       readers,
       chatMessages,
       forumPosts,
+      mailboxMessages,
       retention: { chatAndForumDays: 2 },
       historyLimitations: 'Historical per-page views, past devices, and completed session durations were not recorded. The last device and browser are estimates recorded on profile access. Login day and streak history are available; active duration is estimated from the current login timestamp. Chat and forum content is retained for two days.',
     });
@@ -972,7 +974,7 @@ app.post('/api/bulletin/posts', async (req, res) => {
     return res.status(201).json(post);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unable to create post.';
-    if (message.includes('required')) {
+    if (message.includes('required') || message.includes('exceeds')) {
       return res.status(400).json({ error: message });
     }
     console.error('POST /api/bulletin/posts error', error);
@@ -1122,7 +1124,7 @@ app.post('/api/chat/messages', async (req, res) => {
     return res.status(201).json(message);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unable to send message.';
-    if (message.includes('required')) {
+    if (message.includes('required') || message.includes('exceeds')) {
       return res.status(400).json({ error: message });
     }
     console.error('POST /api/chat/messages error', error);
@@ -1258,6 +1260,68 @@ app.delete('/api/chat/pings/:username', async (req, res) => {
     return res.json({ success: true });
   } catch (error) {
     console.error('DELETE /api/chat/pings/:username error', error);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+app.get('/api/mail/messages/:username', async (req, res) => {
+  const username = String(req.params.username || '').trim();
+  if (!username) {
+    return res.status(400).json({ error: 'username is required' });
+  }
+
+  try {
+    const messages = await listMailboxMessages(username);
+    const unreadCount = messages.filter((message) => message.toUsername.toLowerCase() === username.toLowerCase() && message.readAt === null).length;
+    res.set('Cache-Control', 'private, no-store');
+    return res.json({ messages, unreadCount });
+  } catch (error) {
+    console.error('GET /api/mail/messages/:username error', error);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+app.post('/api/mail/messages', async (req, res) => {
+  const fromUsername = String(req.body?.fromUsername || '').trim();
+  const toUsername = String(req.body?.toUsername || '').trim();
+  const text = typeof req.body?.text === 'string' ? req.body.text : '';
+  if (!fromUsername || !toUsername || !text.trim()) {
+    return res.status(400).json({ error: 'fromUsername, toUsername, and text are required' });
+  }
+
+  try {
+    const recipientProfile = await getProfileReadOnly(toUsername);
+    if (!recipientProfile) {
+      return res.status(404).json({ error: 'Choose an existing reader.' });
+    }
+    const message = await createMailboxMessage({ fromUsername, toUsername, text });
+    res.set('Cache-Control', 'private, no-store');
+    return res.status(201).json(message);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unable to send private message.';
+    if (message.includes('required') || message.includes('cannot') || message.includes('exceed')) {
+      return res.status(400).json({ error: message });
+    }
+    console.error('POST /api/mail/messages error', error);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+app.post('/api/mail/messages/:messageId/read', async (req, res) => {
+  const messageId = String(req.params.messageId || '').trim();
+  const username = String(req.body?.username || '').trim();
+  if (!messageId || !username) {
+    return res.status(400).json({ error: 'messageId and username are required' });
+  }
+
+  try {
+    const marked = await markMailboxMessageRead(messageId, username);
+    if (!marked) {
+      return res.status(404).json({ error: 'Message not found.' });
+    }
+    return res.json({ success: true, messageId });
+  } catch (error) {
+    console.error('POST /api/mail/messages/:messageId/read error', error);
     return res.status(500).json({ error: 'Internal server error' });
   }
 });
@@ -1423,6 +1487,7 @@ export async function start() {
     setInterval(() => {
       void listDailyBulletinPosts().catch(() => undefined);
       void maintainChatRetention().catch(() => undefined);
+      void maintainMailboxRetention().catch(() => undefined);
     }, 5 * 60 * 1000);
   } catch (error) {
     console.error('Startup error', error);

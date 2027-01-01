@@ -8,6 +8,7 @@ const DEFAULT_NORMALIZED_POSITION = { x: 0.5, y: 0.5 };
 const POSITION_SCALE = 10000;
 const BETWEEN_BOOKS_INDEX = 4;
 const BOOK_SLOT_COUNT = 4;
+const MAX_FORUM_IMAGE_DATA_URL_LENGTH = 1500000;
 const BETWEEN_BOOKS_TITLE = 'Between books';
 const BULLETIN_CHAT_CONTEXT_PREFIX = '[Bulletin reply] ';
 const STATUS_CHAT_CONTEXT_PREFIX = '[Status reply] ';
@@ -376,30 +377,44 @@ function resizeImageDataUrl(file, options = {}) {
                 const targetWidth = Math.max(1, Math.round(options.targetWidth ?? 180));
                 const targetHeight = Math.max(1, Math.round(options.targetHeight ?? 180));
                 const scale = Math.min(targetWidth / image.width, targetHeight / image.height);
-                const width = Math.max(1, Math.round(image.width * scale));
-                const height = Math.max(1, Math.round(image.height * scale));
+                let width = Math.max(1, Math.round(image.width * scale));
+                let height = Math.max(1, Math.round(image.height * scale));
                 const canvas = document.createElement('canvas');
                 const padded = options.padToBounds !== false;
-                canvas.width = padded ? targetWidth : width;
-                canvas.height = padded ? targetHeight : height;
-                const context = canvas.getContext('2d');
-                if (!context) {
-                    resolve(result);
-                    return;
-                }
-                context.clearRect(0, 0, canvas.width, canvas.height);
-                if (options.backgroundColor && padded) {
-                    context.fillStyle = options.backgroundColor;
-                    context.fillRect(0, 0, canvas.width, canvas.height);
-                }
-                const offsetX = padded
-                    ? (options.horizontalAlign === 'left' ? 0 : Math.round((targetWidth - width) / 2))
-                    : 0;
-                const offsetY = padded ? Math.round((targetHeight - height) / 2) : 0;
-                context.drawImage(image, offsetX, offsetY, width, height);
                 const outputType = options.outputType ?? (file.type === 'image/png' ? 'image/png' : 'image/jpeg');
                 const quality = Number.isFinite(options.quality) ? Math.min(1, Math.max(0.1, Number(options.quality))) : 0.82;
-                resolve(canvas.toDataURL(outputType, quality));
+                const maxDataUrlLength = options.maxDataUrlLength ?? Number.POSITIVE_INFINITY;
+                let dataUrl = '';
+                while (true) {
+                    canvas.width = padded ? targetWidth : width;
+                    canvas.height = padded ? targetHeight : height;
+                    const context = canvas.getContext('2d');
+                    if (!context) {
+                        reject(new Error('Image could not be resized.'));
+                        return;
+                    }
+                    context.clearRect(0, 0, canvas.width, canvas.height);
+                    if (options.backgroundColor && padded) {
+                        context.fillStyle = options.backgroundColor;
+                        context.fillRect(0, 0, canvas.width, canvas.height);
+                    }
+                    const offsetX = padded
+                        ? (options.horizontalAlign === 'left' ? 0 : Math.round((targetWidth - width) / 2))
+                        : 0;
+                    const offsetY = padded ? Math.round((targetHeight - height) / 2) : 0;
+                    context.drawImage(image, offsetX, offsetY, width, height);
+                    dataUrl = canvas.toDataURL(outputType, quality);
+                    if (dataUrl.length <= maxDataUrlLength) {
+                        resolve(dataUrl);
+                        return;
+                    }
+                    if (padded || Math.max(width, height) <= 128) {
+                        reject(new Error('Image is too detailed to fit the upload size limit. Try a smaller image.'));
+                        return;
+                    }
+                    width = Math.max(1, Math.round(width * 0.85));
+                    height = Math.max(1, Math.round(height * 0.85));
+                }
             };
             image.onerror = () => reject(new Error('Image could not be processed.'));
             image.src = result;
@@ -795,6 +810,12 @@ function App() {
     const [pendingBookListLikeKey, setPendingBookListLikeKey] = useState(null);
     const [bulletinPosts, setBulletinPosts] = useState([]);
     const [unreadBulletinPostKeys, setUnreadBulletinPostKeys] = useState(new Set());
+    const [mailboxMessages, setMailboxMessages] = useState([]);
+    const [mailboxRecipient, setMailboxRecipient] = useState('');
+    const [mailboxDraft, setMailboxDraft] = useState('');
+    const [mailboxView, setMailboxView] = useState('inbox');
+    const [isMailboxCollapsed, setIsMailboxCollapsed] = useState(true);
+    const [isSendingMailboxMessage, setIsSendingMailboxMessage] = useState(false);
     const [bulletinDraft, setBulletinDraft] = useState('');
     const [bulletinImageDraft, setBulletinImageDraft] = useState('');
     const [isPostingBulletin, setIsPostingBulletin] = useState(false);
@@ -819,6 +840,8 @@ function App() {
     const [isChatCollapsed, setIsChatCollapsed] = useState(false);
     const [chatPings, setChatPings] = useState([]);
     const bulletinBoardRef = useRef(null);
+    const mailboxBoardRef = useRef(null);
+    const mailboxTextareaRef = useRef(null);
     const bulletinPostTrackingRef = useRef(null);
     const chatBoardRef = useRef(null);
     const chatFeedRef = useRef(null);
@@ -994,6 +1017,9 @@ function App() {
             setChatMessages([]);
             setTodayChatReaders([]);
             setChatPings([]);
+            setMailboxMessages([]);
+            setMailboxRecipient('');
+            setMailboxDraft('');
             setChatDraft('');
             setChatTarget(null);
             setChatImageDraft('');
@@ -1800,6 +1826,54 @@ function App() {
         })
             .catch(() => undefined);
     };
+    const loadMailboxMessages = (name) => {
+        fetch(apiUrl(`/api/mail/messages/${encodeURIComponent(name)}?ts=${Date.now()}`), { cache: 'no-store' })
+            .then((response) => {
+            if (!response.ok)
+                throw new Error('Unable to load mailbox');
+            return response.json();
+        })
+            .then((data) => {
+            if (!data || !Array.isArray(data.messages))
+                return;
+            const nextMessages = data.messages
+                .filter((message) => typeof message?.messageId === 'string'
+                && typeof message?.fromUsername === 'string'
+                && typeof message?.toUsername === 'string'
+                && typeof message?.text === 'string')
+                .map((message) => ({
+                messageId: String(message.messageId),
+                fromUsername: String(message.fromUsername),
+                toUsername: String(message.toUsername),
+                text: String(message.text),
+                createdAt: Number(message.createdAt) || 0,
+                readAt: message.readAt === null || message.readAt === undefined ? null : Number(message.readAt) || 0,
+            }));
+            if (profileRef.current?.username.toLowerCase() !== name.toLowerCase())
+                return;
+            setMailboxMessages((current) => {
+                const currentMessages = new Map(current.map((message) => [message.messageId, message]));
+                return nextMessages.map((message) => {
+                    const existing = currentMessages.get(message.messageId);
+                    return existing?.readAt !== null && existing?.readAt !== undefined
+                        ? { ...message, readAt: existing.readAt }
+                        : message;
+                });
+            });
+        })
+            .catch(() => undefined);
+    };
+    useEffect(() => {
+        if (!profile?.username || profile.isObserver) {
+            setMailboxMessages([]);
+            return;
+        }
+        const username = profile.username;
+        const load = () => loadMailboxMessages(username);
+        load();
+        const interval = window.setInterval(load, 30000);
+        return () => window.clearInterval(interval);
+    }, [profile?.username, profile?.isObserver]);
     const refreshSceneData = (usernameOverride) => {
         void loadActiveReaderLimit();
         void loadObserverCount();
@@ -2436,22 +2510,8 @@ function App() {
             setLoading(false);
         }
     };
-    const handleAvatarMouseEnter = (username) => {
-        if (typeof window !== 'undefined' && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
-            if (pinnedReaderUsername && pinnedReaderUsername !== username) {
-                return;
-            }
-            setHoveredReaderUsername(username);
-        }
-    };
-    const handleAvatarMouseLeave = (username) => {
-        if (typeof window !== 'undefined' && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
-            if (pinnedReaderUsername === username) {
-                return;
-            }
-            setHoveredReaderUsername((current) => (current === username ? null : current));
-        }
-    };
+    const handleAvatarMouseEnter = (_username) => undefined;
+    const handleAvatarMouseLeave = (_username) => undefined;
     const handleAvatarClick = (event, username) => {
         event.preventDefault();
         event.stopPropagation();
@@ -2515,6 +2575,32 @@ function App() {
     const activeReaderCount = profile?.isObserver ? otherReaders.length : otherReaders.length + 1;
     // Recipients for the chat dropdown: people who wrote to you, readers here now, then anyone else in today's chat.
     const chatMe = profile?.username ?? '';
+    const mailboxUnreadCount = mailboxMessages.filter((message) => (message.toUsername.toLowerCase() === chatMe.toLowerCase() && message.readAt === null)).length;
+    const mailboxRecipientMap = new Map();
+    for (const reader of [...todayChatReaders, ...otherReaders]) {
+        if (reader.username && reader.username.toLowerCase() !== chatMe.toLowerCase()) {
+            mailboxRecipientMap.set(reader.username.toLowerCase(), {
+                username: reader.username,
+                avatarIcon: reader.avatarIcon || '📚',
+                avatarImageData: reader.avatarImageData || '',
+            });
+        }
+    }
+    for (const message of mailboxMessages) {
+        const otherUsername = message.fromUsername.toLowerCase() === chatMe.toLowerCase()
+            ? message.toUsername
+            : message.fromUsername;
+        if (otherUsername && otherUsername.toLowerCase() !== chatMe.toLowerCase()) {
+            const key = otherUsername.toLowerCase();
+            if (!mailboxRecipientMap.has(key)) {
+                mailboxRecipientMap.set(key, { username: otherUsername, avatarIcon: '📚', avatarImageData: '' });
+            }
+        }
+    }
+    const mailboxRecipientOptions = Array.from(mailboxRecipientMap.values()).sort((first, second) => first.username.localeCompare(second.username));
+    const mailboxVisibleMessages = mailboxMessages.filter((message) => (mailboxView === 'inbox'
+        ? message.toUsername.toLowerCase() === chatMe.toLowerCase()
+        : message.fromUsername.toLowerCase() === chatMe.toLowerCase())).slice().reverse();
     const chatAuthorAvatars = new Map();
     const chatWroteToMe = new Set();
     for (const entry of chatMessages) {
@@ -2964,6 +3050,7 @@ function App() {
                 targetWidth: 960,
                 targetHeight: 960,
                 quality: 0.92,
+                maxDataUrlLength: MAX_FORUM_IMAGE_DATA_URL_LENGTH,
                 padToBounds: false,
             });
             setBulletinImageDraft(dataUrl);
@@ -2992,6 +3079,42 @@ function App() {
             const unreadPost = board && Array.from(board.querySelectorAll('[data-board-post-key]'))
                 .find((post) => post.dataset.boardPostKey === firstUnreadKey);
             (unreadPost ?? board)?.scrollIntoView({ behavior: 'smooth', block: unreadPost ? 'center' : 'start' });
+        });
+    };
+    const openMailboxFromScene = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (profile && !profile.isObserver) {
+            const unreadMessages = mailboxMessages.filter((message) => (message.toUsername.toLowerCase() === profile.username.toLowerCase() && message.readAt === null));
+            if (unreadMessages.length > 0) {
+                const readAt = Date.now();
+                const unreadIds = new Set(unreadMessages.map((message) => message.messageId));
+                setMailboxMessages((current) => current.map((message) => (unreadIds.has(message.messageId) ? { ...message, readAt } : message)));
+                void Promise.all(unreadMessages.map(async (message) => {
+                    try {
+                        const response = await fetch(apiUrl(`/api/mail/messages/${encodeURIComponent(message.messageId)}/read?ts=${Date.now()}`), {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ username: profile.username }),
+                        });
+                        return { messageId: message.messageId, succeeded: response.ok };
+                    }
+                    catch {
+                        return { messageId: message.messageId, succeeded: false };
+                    }
+                })).then((results) => {
+                    const failedIds = new Set(results.filter((result) => !result.succeeded).map((result) => result.messageId));
+                    if (failedIds.size > 0) {
+                        setMailboxMessages((current) => current.map((message) => (failedIds.has(message.messageId) ? { ...message, readAt: null } : message)));
+                        setError('Unable to mark some mailbox messages as read.');
+                    }
+                });
+            }
+        }
+        setMailboxView('inbox');
+        setIsMailboxCollapsed(false);
+        window.requestAnimationFrame(() => {
+            mailboxBoardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         });
     };
     const focusChatComposer = () => {
@@ -3134,6 +3257,66 @@ function App() {
             setIsPostingChat(false);
         }
     };
+    const submitMailboxMessage = async (event) => {
+        event?.preventDefault();
+        if (!profile || profile.isObserver || isSendingMailboxMessage)
+            return;
+        const text = mailboxDraft.trim();
+        if (!mailboxRecipient || !text)
+            return;
+        setIsSendingMailboxMessage(true);
+        try {
+            const response = await fetch(apiUrl(`/api/mail/messages?ts=${Date.now()}`), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ fromUsername: profile.username, toUsername: mailboxRecipient, text }),
+            });
+            const data = await response.json().catch(() => null);
+            if (!response.ok) {
+                setError(data?.error || 'Unable to send private message.');
+                return;
+            }
+            setMailboxDraft('');
+            setMailboxView('sent');
+            loadMailboxMessages(profile.username);
+        }
+        catch {
+            setError('Unable to reach backend.');
+        }
+        finally {
+            setIsSendingMailboxMessage(false);
+        }
+    };
+    const markMailboxMessageAsRead = async (message) => {
+        if (!profile || profile.isObserver || message.readAt !== null)
+            return;
+        try {
+            const response = await fetch(apiUrl(`/api/mail/messages/${encodeURIComponent(message.messageId)}/read?ts=${Date.now()}`), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: profile.username }),
+            });
+            if (!response.ok) {
+                setError('Unable to mark this message as read.');
+                return;
+            }
+            const readAt = Date.now();
+            setMailboxMessages((current) => current.map((entry) => (entry.messageId === message.messageId ? { ...entry, readAt } : entry)));
+        }
+        catch {
+            setError('Unable to reach backend.');
+        }
+    };
+    const replyToMailboxMessage = (message) => {
+        if (message.readAt === null) {
+            void markMailboxMessageAsRead(message);
+        }
+        setMailboxRecipient(message.fromUsername);
+        window.requestAnimationFrame(() => {
+            mailboxTextareaRef.current?.focus();
+            mailboxTextareaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+    };
     const toggleStatusLike = async (event, reader) => {
         event.preventDefault();
         event.stopPropagation();
@@ -3270,6 +3453,7 @@ function App() {
                 targetWidth: 960,
                 targetHeight: 960,
                 quality: 0.92,
+                maxDataUrlLength: MAX_FORUM_IMAGE_DATA_URL_LENGTH,
                 padToBounds: false,
             });
             setChatImageDraft(dataUrl);
@@ -3493,7 +3677,7 @@ function App() {
         const alreadyLiked = likedBookSessionKeys.has(likeSessionKey);
         const isPending = pendingLikeKey === likeSessionKey;
         const likeDisabled = !profile || profile.isObserver || isPending || betweenBooksActive;
-        const renderBookCard = (card) => (_jsxs("article", { className: "tooltip-book-card", children: [_jsxs("div", { className: "tooltip-book-card-header", children: [card.navigation && (_jsxs("div", { className: "tooltip-book-navigation", "aria-label": "Book navigation", children: [_jsx("button", { type: "button", className: "tooltip-book-nav-button", "aria-label": "Previous book", title: "Previous book", onClick: card.navigation.previous, disabled: card.navigation.total < 2, children: "\u2039" }), _jsxs("span", { "aria-live": "polite", children: [card.navigation.position, " / ", card.navigation.total] }), _jsx("button", { type: "button", className: "tooltip-book-nav-button", "aria-label": "Next book", title: "Next book", onClick: card.navigation.next, disabled: card.navigation.total < 2, children: "\u203A" })] })), _jsxs("div", { className: "tooltip-book-card-like", children: [_jsx("button", { type: "button", className: `tooltip-like-button ${card.bookLiked ? 'tooltip-like-button-done' : ''}`, onClick: card.onBookLike, disabled: card.bookLikeDisabled, "aria-label": card.bookLiked ? 'Unlike this book' : 'Like this book', "aria-pressed": card.bookLiked, title: card.bookLiked ? 'Unlike this book' : 'Like this book', children: card.bookLiked ? '♥' : '♡' }), _jsx("span", { className: "tooltip-like-count", "aria-live": "polite", children: card.bookLikeCount }), card.onChat && (_jsx("button", { type: "button", className: "tooltip-chat-button tooltip-book-chat-button", onClick: card.onChat, "aria-label": `Chat about ${card.title}`, title: `Chat about ${card.title}`, children: "\uD83D\uDCAC" }))] })] }), _jsxs("div", { className: "tooltip-book-content", children: [card.imageData && _jsx("img", { className: "tooltip-book-cover", src: card.imageData, alt: `Cover of ${card.title}` }), _jsxs("div", { className: `tooltip-book-details${!card.imageData ? ' tooltip-book-details-no-cover' : ''}`, children: [_jsx("div", { className: `tooltip-book-title${!card.imageData ? ' tooltip-row' : ''}`, children: card.imageData ? card.title : _jsxs(_Fragment, { children: [_jsx("span", { className: "tooltip-label", children: "Title" }), _jsx("span", { children: card.title })] }) }), card.author && (_jsx("div", { className: `tooltip-book-author${!card.imageData ? ' tooltip-row' : ''}`, children: card.imageData ? card.author : _jsxs(_Fragment, { children: [_jsx("span", { className: "tooltip-label", children: "Author" }), _jsx("span", { children: card.author })] }) }))] })] }), (card.length || card.progress) && (_jsxs("div", { className: "tooltip-book-metadata", children: [card.length && _jsxs("span", { children: [_jsx("strong", { children: "Length" }), " ", card.length] }), card.progress && _jsxs("span", { children: [_jsx("strong", { children: "Progress" }), " ", card.progress] })] })), card.rating !== undefined && card.rating > 0 && _jsx("div", { className: "tooltip-rating-only", children: renderRatingStars(card.rating) }), card.remark?.trim() && (_jsx("div", { className: "tooltip-book-remark", children: _jsxs("div", { className: "tooltip-book-remark-content", children: [_jsxs("div", { className: "tooltip-book-remark-header", children: [_jsx("span", { className: "tooltip-book-remark-label", children: card.remarkDisplayLabel ?? card.remarkLabel }), card.onRemarkLike && (_jsxs("div", { className: "tooltip-feeling-like", children: [_jsx("button", { type: "button", className: `tooltip-like-button ${card.remarkLiked ? 'tooltip-like-button-done' : ''}`, onClick: card.onRemarkLike, disabled: card.remarkLikeDisabled, "aria-label": card.remarkLiked ? `Unlike this ${card.remarkLabel?.toLowerCase()}` : `Like this ${card.remarkLabel?.toLowerCase()}`, "aria-pressed": card.remarkLiked, children: card.remarkLiked ? '♥' : '♡' }), _jsx("span", { className: "tooltip-like-count", "aria-live": "polite", children: card.remarkLikeCount ?? 0 })] }))] }), _jsx("div", { className: `tooltip-book-remark-text ${card.remarkLabel === 'Feeling' || card.remarkLabel === 'Reason' || card.remarkLabel === 'Review' ? 'tooltip-book-remark-italic' : ''}`, children: card.remark })] }) }))] }));
+        const renderBookCard = (card) => (_jsxs("article", { className: "tooltip-book-card", children: [_jsxs("div", { className: "tooltip-book-card-header", children: [card.navigation && (_jsxs("div", { className: "tooltip-book-navigation", "aria-label": "Book navigation", children: [_jsx("button", { type: "button", className: "tooltip-book-nav-button", "aria-label": "Previous book", title: "Previous book", onClick: card.navigation.previous, disabled: card.navigation.total < 2, children: "\u2039" }), _jsxs("span", { "aria-live": "polite", children: [card.navigation.position, " / ", card.navigation.total] }), _jsx("button", { type: "button", className: "tooltip-book-nav-button", "aria-label": "Next book", title: "Next book", onClick: card.navigation.next, disabled: card.navigation.total < 2, children: "\u203A" })] })), card.format && (_jsx("span", { className: "tooltip-book-format-icon", role: "img", "aria-label": `Format: ${BOOK_FORMAT_OPTIONS.find((option) => option.value === card.format)?.label ?? 'Physical book'}`, title: BOOK_FORMAT_OPTIONS.find((option) => option.value === card.format)?.label ?? 'Physical book', children: formatBadgeEmoji(card.format) })), _jsxs("div", { className: "tooltip-book-card-like", children: [_jsx("button", { type: "button", className: `tooltip-like-button ${card.bookLiked ? 'tooltip-like-button-done' : ''}`, onClick: card.onBookLike, disabled: card.bookLikeDisabled, "aria-label": card.bookLiked ? 'Unlike this book' : 'Like this book', "aria-pressed": card.bookLiked, title: card.bookLiked ? 'Unlike this book' : 'Like this book', children: card.bookLiked ? '♥' : '♡' }), _jsx("span", { className: "tooltip-like-count", "aria-live": "polite", children: card.bookLikeCount }), card.onChat && (_jsx("button", { type: "button", className: "tooltip-chat-button tooltip-book-chat-button", onClick: card.onChat, "aria-label": `Chat about ${card.title}`, title: `Chat about ${card.title}`, children: "\uD83D\uDCAC" }))] })] }), _jsxs("div", { className: "tooltip-book-content", children: [card.imageData && _jsx("img", { className: "tooltip-book-cover", src: card.imageData, alt: `Cover of ${card.title}` }), _jsxs("div", { className: `tooltip-book-details${!card.imageData ? ' tooltip-book-details-no-cover' : ''}`, children: [_jsx("div", { className: `tooltip-book-title${!card.imageData ? ' tooltip-row' : ''}`, children: card.imageData ? card.title : _jsxs(_Fragment, { children: [_jsx("span", { className: "tooltip-label", children: "Title" }), _jsx("span", { children: card.title })] }) }), card.author && (_jsx("div", { className: `tooltip-book-author${!card.imageData ? ' tooltip-row' : ''}`, children: card.imageData ? card.author : _jsxs(_Fragment, { children: [_jsx("span", { className: "tooltip-label", children: "Author" }), _jsx("span", { children: card.author })] }) }))] })] }), (card.length || card.progress) && (_jsxs("div", { className: "tooltip-book-metadata", children: [card.length && _jsxs("span", { children: [_jsx("strong", { children: "Length" }), " ", card.length] }), card.progress && _jsxs("span", { children: [_jsx("strong", { children: "Progress" }), " ", card.progress] })] })), card.rating !== undefined && card.rating > 0 && _jsx("div", { className: "tooltip-rating-only", children: renderRatingStars(card.rating) }), card.remark?.trim() && (_jsx("div", { className: "tooltip-book-remark", children: _jsxs("div", { className: "tooltip-book-remark-content", children: [_jsxs("div", { className: "tooltip-book-remark-header", children: [_jsx("span", { className: "tooltip-book-remark-label", children: card.remarkDisplayLabel ?? card.remarkLabel }), card.onRemarkLike && (_jsxs("div", { className: "tooltip-feeling-like", children: [_jsx("button", { type: "button", className: `tooltip-like-button ${card.remarkLiked ? 'tooltip-like-button-done' : ''}`, onClick: card.onRemarkLike, disabled: card.remarkLikeDisabled, "aria-label": card.remarkLiked ? `Unlike this ${card.remarkLabel?.toLowerCase()}` : `Like this ${card.remarkLabel?.toLowerCase()}`, "aria-pressed": card.remarkLiked, children: card.remarkLiked ? '♥' : '♡' }), _jsx("span", { className: "tooltip-like-count", "aria-live": "polite", children: card.remarkLikeCount ?? 0 })] }))] }), _jsx("div", { className: `tooltip-book-remark-text ${card.remarkLabel === 'Feeling' || card.remarkLabel === 'Reason' || card.remarkLabel === 'Review' ? 'tooltip-book-remark-italic' : ''}`, children: card.remark })] }) }))] }));
         const renderBookListCard = () => {
             if (recommendationPopupUsername === reader.username && recommendationForPopup) {
                 const index = recommendationForPopup.listIndex - 1;
@@ -3571,6 +3755,7 @@ function App() {
             }, onClick: (event) => event.stopPropagation(), onPointerDown: (event) => event.stopPropagation(), children: [!isAboutMeOpen && !isBookListOpen && (_jsx(_Fragment, { children: !betweenBooksActive && currentBookDetails && renderBookCard({
                         title: currentBookDetails.title,
                         author: currentBookDetails.author,
+                        format: currentBookDetails.format,
                         imageData: currentBookDetails.imageData,
                         length: currentBookDetails.totalProgress > 0
                             ? `${formatProgressInput(currentBookDetails.totalProgress, currentBookDetails.progressMode)}${currentBookDetails.progressMode === 'audio' ? '' : ' pages'}`
@@ -3952,7 +4137,7 @@ function App() {
         stopForestSound();
         stopRainSound();
     }, []);
-    return (_jsxs("div", { className: "app-shell", children: [celebrationMessage && _jsx("div", { className: "celebration-message", role: "status", children: celebrationMessage }), _jsxs("header", { children: [_jsx("h1", { children: "Virtual Reading World" }), _jsx("p", { className: "app-tagline", children: "Choose your spot, update your status, and read." })] }), !profile ? (_jsxs(_Fragment, { children: [_jsxs("main", { className: "card", children: [_jsxs("form", { onSubmit: handleSubmit, children: [_jsx("label", { htmlFor: "username", children: "Enter a reader display name" }), _jsx("input", { id: "username", value: username, onChange: (event) => setUsername(event.target.value), placeholder: "reader123", autoFocus: true }), _jsx("button", { type: "submit", disabled: loading, children: loading ? 'Loading…' : 'Continue' })] }), error && _jsx("div", { className: "error", children: error })] }), _jsxs("div", { className: "login-links", "aria-label": "External links", children: [_jsx("a", { href: "https://www.threads.com/@tothemax2050", target: "_blank", rel: "noreferrer", "aria-label": "Open Threads page", title: "My @Tothemax2050 Threads Page", children: _jsx("img", { className: "login-link-threads-icon", src: `${import.meta.env.BASE_URL}Threads.webp`, alt: "" }) }), _jsx("a", { href: "https://virtualreadingworld.com/max", target: "_blank", rel: "noreferrer", "aria-label": "Open home page", title: "My Reading Is A Lifestyle Homepage", className: "login-link-image-link", children: _jsx("img", { className: "login-link-home-image", src: `${import.meta.env.BASE_URL}homepage.webp`, alt: "" }) })] })] })) : (_jsxs("div", { className: `scene-shell ${isSceneExpanded ? 'scene-shell-immersive' : ''}`, children: [_jsxs("section", { className: `scene-panel ${isSceneExpanded ? 'scene-panel-immersive' : ''}`, ref: sceneRef, onClick: handleSceneClick, onMouseDown: handleSceneMouseDown, onMouseUp: handleSceneMouseUp, onMouseLeave: () => { scenePanStartRef.current = null; }, onTouchStart: handleSceneTouchStart, onTouchEnd: handleSceneTouchEnd, onTouchCancel: () => { scenePanStartRef.current = null; }, children: [_jsx("img", { className: `scene-image ${selectedSceneOption.value === 'sunrise' || selectedSceneOption.value === 'night' ? 'scene-image-left-focus' : selectedSceneOption.value === 'holiday' ? 'scene-image-holiday-focus' : ''}`, src: scenePanelBackgroundImage, alt: "" }), _jsx("div", { className: "scene-overlay", style: { background: scenePanelOverlay } }), _jsxs("div", { className: "scene-panel-navigation", onClick: (event) => event.stopPropagation(), children: [!profile.isObserver && (_jsx("button", { type: "button", className: "scene-navigation-arrow", "aria-label": "Previous scene", title: "Previous scene", onClick: () => navigateScene(-1), disabled: loading, children: "\u2039" })), _jsxs("button", { type: "button", id: "scene-picker-toggle", className: "scene-navigation-current", "aria-expanded": !profile.isObserver && isScenePickerOpen, "aria-controls": "scene-picker-options", disabled: loading, onClick: () => {
+    return (_jsxs("div", { className: "app-shell", children: [celebrationMessage && _jsx("div", { className: "celebration-message", role: "status", children: celebrationMessage }), _jsxs("header", { children: [_jsx("h1", { children: "Virtual Reading World" }), _jsx("p", { className: "app-tagline", children: "Choose your spot, update your status, and read." }), _jsx("p", { className: "app-byline", children: "Built for readers, by a reader \u00B7 Max" })] }), !profile ? (_jsxs(_Fragment, { children: [_jsxs("main", { className: "card", children: [_jsxs("form", { onSubmit: handleSubmit, children: [_jsx("label", { htmlFor: "username", children: "Enter a reader display name" }), _jsx("input", { id: "username", value: username, onChange: (event) => setUsername(event.target.value), placeholder: "reader123", autoFocus: true }), _jsx("button", { type: "submit", disabled: loading, children: loading ? 'Loading…' : 'Continue' })] }), error && _jsx("div", { className: "error", children: error })] }), _jsxs("div", { className: "login-links", "aria-label": "External links", children: [_jsx("a", { href: "https://www.threads.com/@tothemax2050", target: "_blank", rel: "noreferrer", "aria-label": "Open Threads page", title: "My @Tothemax2050 Threads Page", children: _jsx("img", { className: "login-link-threads-icon", src: `${import.meta.env.BASE_URL}Threads.webp`, alt: "" }) }), _jsx("a", { href: "https://virtualreadingworld.com/max", target: "_blank", rel: "noreferrer", "aria-label": "Open home page", title: "My Reading Is A Lifestyle Homepage", className: "login-link-image-link", children: _jsx("img", { className: "login-link-home-image", src: `${import.meta.env.BASE_URL}homepage.webp`, alt: "" }) })] })] })) : (_jsxs("div", { className: `scene-shell ${isSceneExpanded ? 'scene-shell-immersive' : ''}`, children: [_jsxs("section", { className: `scene-panel ${isSceneExpanded ? 'scene-panel-immersive' : ''}`, ref: sceneRef, onClick: handleSceneClick, onMouseDown: handleSceneMouseDown, onMouseUp: handleSceneMouseUp, onMouseLeave: () => { scenePanStartRef.current = null; }, onTouchStart: handleSceneTouchStart, onTouchEnd: handleSceneTouchEnd, onTouchCancel: () => { scenePanStartRef.current = null; }, children: [_jsx("img", { className: `scene-image ${selectedSceneOption.value === 'sunrise' || selectedSceneOption.value === 'night' ? 'scene-image-left-focus' : selectedSceneOption.value === 'holiday' ? 'scene-image-holiday-focus' : ''}`, src: scenePanelBackgroundImage, alt: "" }), _jsx("div", { className: "scene-overlay", style: { background: scenePanelOverlay } }), _jsxs("div", { className: "scene-panel-navigation", onClick: (event) => event.stopPropagation(), children: [!profile.isObserver && (_jsx("button", { type: "button", className: "scene-navigation-arrow", "aria-label": "Previous scene", title: "Previous scene", onClick: () => navigateScene(-1), disabled: loading, children: "\u2039" })), _jsxs("button", { type: "button", id: "scene-picker-toggle", className: "scene-navigation-current", "aria-expanded": !profile.isObserver && isScenePickerOpen, "aria-controls": "scene-picker-options", disabled: loading, onClick: () => {
                                             if (!profile.isObserver)
                                                 setIsScenePickerOpen((open) => !open);
                                         }, children: [_jsx("span", { className: "scene-navigation-eyebrow", children: "Reading scene" }), _jsx("span", { className: "scene-navigation-name", children: selectedSceneOption.label })] }), !profile.isObserver && (_jsx("button", { type: "button", className: "scene-navigation-arrow", "aria-label": "Next scene", title: "Next scene", onClick: () => navigateScene(1), disabled: loading, children: "\u203A" })), !profile.isObserver && isScenePickerOpen && (_jsx("div", { id: "scene-picker-options", className: "scene-picker-options", role: "group", "aria-label": "Choose a reading scene", children: SCENE_OPTIONS.map((option) => (_jsxs("button", { type: "button", className: `scene-picker-option ${selectedSceneOption.value === option.value ? 'scene-picker-option-active' : ''}`, style: { backgroundImage: `linear-gradient(0deg, rgba(10, 22, 32, 0.62), rgba(10, 22, 32, 0.04)), url("${import.meta.env.BASE_URL}${option.imagePath}")` }, "aria-pressed": selectedSceneOption.value === option.value, disabled: loading, onClick: () => selectScene(option.value), children: [_jsx("span", { children: option.shortLabel }), option.badge && _jsx("span", { "aria-hidden": "true", children: option.badge })] }, option.value))) }))] }), _jsx("button", { type: "button", className: "scene-fullscreen-toggle", onClick: (event) => {
@@ -3974,13 +4159,13 @@ function App() {
                                 }, children: _jsx("span", { className: "scene-sound-toggle-icon", "aria-hidden": "true", children: (isForestScene && isForestSoundEnabled) || (isRainScene && isRainSoundEnabled) ? '🔊' : '🔈' }) })), announcementMessage && (_jsxs("div", { className: `announcement-overlay announcement-overlay-${announcementVariant}`, children: [_jsxs("div", { className: "announcement-title", children: ["Announcements [", announcementDateLabel, "]"] }), _jsx("div", { className: "announcement-message", children: announcementMessage })] })), unreadBulletinPostKeys.size > 0 && (_jsxs("button", { type: "button", className: "bulletin-notification", onClick: openBulletinFromScene, "aria-label": "View new Daily Bulletin posts", children: [_jsx("span", { "aria-hidden": "true", children: "\uD83D\uDD14" }), _jsx("span", { children: "Daily Bulletin" })] })), !profile.isObserver && (_jsxs("div", { className: `avatar-wrapper current-reader ${avatarPosition.x > sceneWidth - 220 ? 'avatar-name-left' : ''}`, style: {
                                     left: `${avatarWrapperLeft(avatarPosition.x, sceneWidth)}px`,
                                     top: `${avatarPosition.y}px`,
-                                }, onMouseEnter: () => handleAvatarMouseEnter(profile.username), onMouseLeave: () => handleAvatarMouseLeave(profile.username), onClick: (event) => handleAvatarClick(event, profile.username), children: [_jsxs("div", { className: "avatar-anchor", children: [_jsxs("div", { className: `avatar ${profile.isGhost ? 'avatar-ghost' : ''}`, children: [renderAvatarContent(profile, profile.isObserver ? '👀' : '📚'), renderReadingTimeBadge(profile), isReaderBetweenBooks(profile) ? (_jsx("span", { className: "book-format-badge", role: "img", "aria-label": "Between books", title: "Between books", children: "\u23F8" })) : !profile.isGhost && (_jsx("span", { className: "book-format-badge", role: "img", "aria-label": "format", children: formatBadgeEmoji(profile.books?.[profile.currentBookIndex]?.format ?? 'physical') })), chatPings.length > 0 && (_jsxs("button", { type: "button", className: "chat-bell-badge", title: `Chat request from ${chatPings.map((ping) => ping.fromUsername).join(', ')}`, "aria-label": `Open live chat: request from ${chatPings.map((ping) => ping.fromUsername).join(', ')}`, onClick: (event) => {
-                                                            event.preventDefault();
-                                                            event.stopPropagation();
-                                                            acknowledgeChatPings();
-                                                            setIsChatCollapsed(false);
-                                                            focusChatComposer();
-                                                        }, children: [_jsx("span", { "aria-hidden": "true", children: "\uD83D\uDD14" }), chatPings.length > 1 && _jsx("span", { className: "chat-bell-count", children: chatPings.length })] }))] }), _jsxs("div", { className: `avatar-name ${profile.isGhost ? 'avatar-name-ghost' : ''}`, children: [formatReaderBadgeLabel(profile.username, profile.status), renderStatusLike(profile, true)] })] }), activeTooltipUsername === profile.username && !isReaderBetweenBooks(profile) && (renderReaderTooltip(profile, currentTooltipPlacement, avatarPosition))] })), otherReaders.map((reader) => {
+                                }, onMouseEnter: () => handleAvatarMouseEnter(profile.username), onMouseLeave: () => handleAvatarMouseLeave(profile.username), onClick: (event) => handleAvatarClick(event, profile.username), children: [_jsxs("div", { className: "avatar-anchor", children: [_jsxs("div", { className: "avatar-mail-anchor", children: [_jsxs("div", { className: `avatar ${profile.isGhost ? 'avatar-ghost' : ''}`, children: [renderAvatarContent(profile, profile.isObserver ? '👀' : '📚'), renderReadingTimeBadge(profile), isReaderBetweenBooks(profile) ? (_jsx("span", { className: "book-format-badge", role: "img", "aria-label": "Between books", title: "Between books", children: "\u23F8" })) : !profile.isGhost && (_jsx("span", { className: "book-format-badge", role: "img", "aria-label": "format", children: formatBadgeEmoji(profile.books?.[profile.currentBookIndex]?.format ?? 'physical') })), chatPings.length > 0 && (_jsxs("button", { type: "button", className: "chat-bell-badge", title: `Chat request from ${chatPings.map((ping) => ping.fromUsername).join(', ')}`, "aria-label": `Open live chat: request from ${chatPings.map((ping) => ping.fromUsername).join(', ')}`, onClick: (event) => {
+                                                                    event.preventDefault();
+                                                                    event.stopPropagation();
+                                                                    acknowledgeChatPings();
+                                                                    setIsChatCollapsed(false);
+                                                                    focusChatComposer();
+                                                                }, children: [_jsx("span", { "aria-hidden": "true", children: "\uD83D\uDD14" }), chatPings.length > 1 && _jsx("span", { className: "chat-bell-count", children: chatPings.length })] })), mailboxUnreadCount > 0 && (_jsx("button", { type: "button", className: "mail-envelope-badge", title: `${mailboxUnreadCount} unread private ${mailboxUnreadCount === 1 ? 'message' : 'messages'}`, "aria-label": `Open mailbox: ${mailboxUnreadCount} unread ${mailboxUnreadCount === 1 ? 'message' : 'messages'}`, onClick: openMailboxFromScene, children: _jsx("span", { "aria-hidden": "true", children: "\uD83D\uDCE9" }) }))] }), mailboxUnreadCount > 0 && (_jsx("span", { className: "mail-envelope-callout", "aria-hidden": "true", children: "You've got mail!" }))] }), _jsxs("div", { className: `avatar-name ${profile.isGhost ? 'avatar-name-ghost' : ''}`, children: [formatReaderBadgeLabel(profile.username, profile.status), renderStatusLike(profile, true)] })] }), activeTooltipUsername === profile.username && !isReaderBetweenBooks(profile) && (renderReaderTooltip(profile, currentTooltipPlacement, avatarPosition))] })), otherReaders.map((reader) => {
                                 const renderedPosition = toRenderedPosition(reader.positionX, reader.positionY, sceneRef.current?.clientWidth ?? 640, sceneRef.current?.clientHeight ?? 520);
                                 const tooltipPlacement = getTooltipPlacement(renderedPosition, sceneWidth, sceneHeight, tooltipHeight);
                                 const isNearRightEdge = renderedPosition.x > sceneWidth - 220;
@@ -4222,7 +4407,11 @@ function App() {
                                             const deletePending = pendingBulletinDeleteKey === likeKey;
                                             const canDelete = profile?.username === post.author;
                                             return (_jsxs("article", { "data-board-post-key": `${post.dayKey}:${post.postId}`, className: "bulletin-post", role: "article", "aria-label": `Post ${post.postId}`, children: [_jsxs("div", { className: "bulletin-post-meta", children: [_jsxs("div", { className: "bulletin-author-wrap", children: [_jsx("span", { className: "bulletin-avatar", "aria-hidden": "true", children: post.avatarImageData ? (_jsx("img", { className: "bulletin-avatar-image", src: post.avatarImageData, alt: "" })) : (_jsx("span", { className: "bulletin-avatar-emoji", children: post.avatarIcon || '📚' })) }), _jsx("span", { className: "bulletin-author-name", children: post.author }), _jsxs("span", { className: "bulletin-post-id", children: ["#", post.postId] })] }), _jsx("span", { className: "bulletin-post-time", children: formatRelativeTime(post.createdAt, browserNow) })] }), _jsxs("div", { className: `bulletin-post-content ${post.imageData ? 'bulletin-post-content-has-image' : ''}`, children: [post.text && _jsx("p", { className: "bulletin-post-text", children: post.text }), post.imageData && (_jsx("button", { type: "button", className: "bulletin-post-image-button", onClick: () => setExpandedBulletinImage(post.imageData), "aria-label": `Open image from post ${post.postId}`, children: _jsx("img", { className: "bulletin-post-image", src: post.imageData, alt: `Bulletin post by ${post.author}` }) }))] }), _jsxs("div", { className: "bulletin-like-row", children: [!profile.isObserver && post.author !== profile.username && (_jsx("button", { type: "button", className: "bulletin-chat-button", onClick: (event) => startChatAboutBulletinPost(event, post), "aria-label": `Reply to ${post.author}'s Bulletin post`, title: `Reply to ${post.author}'s post`, children: "Reply" })), canDelete && (_jsx("button", { type: "button", className: "bulletin-delete-button", onClick: (event) => deleteOwnBulletinPost(event, post), disabled: deletePending, "aria-label": "Delete this post", title: "Delete this post", children: deletePending ? '…' : '🗑️' })), _jsx("button", { type: "button", className: `bulletin-like-button ${liked ? 'bulletin-like-button-done' : ''}`, onClick: (event) => toggleBulletinPostLike(event, post), disabled: likePending || deletePending, "aria-label": liked ? 'Unlike this post' : 'Like this post', children: liked ? '♥' : '♡' }), _jsx("span", { className: "bulletin-like-count", "aria-live": "polite", children: post.likeCount })] })] }, `${post.dayKey}-${post.postId}`));
-                                        })) }), _jsxs("form", { className: "bulletin-composer", onSubmit: submitBulletinPost, children: [_jsx("label", { htmlFor: "bulletinText", children: "Post to today's board" }), _jsx("textarea", { id: "bulletinText", value: bulletinDraft, onChange: (event) => setBulletinDraft(event.target.value), maxLength: 800, rows: 3, placeholder: "Share a reading update, quote, quick note, or pair it with one image..." }), _jsxs("div", { className: "bulletin-image-upload-row", children: [_jsx("label", { className: "bulletin-image-upload-button", htmlFor: "bulletinImageUpload", children: "Add image" }), _jsx("input", { id: "bulletinImageUpload", className: "bulletin-image-upload-input", type: "file", accept: "image/*", onChange: handleBulletinImageUpload }), bulletinImageDraft && (_jsx("button", { type: "button", className: "bulletin-image-remove-button", onClick: () => setBulletinImageDraft(''), children: "Remove image" }))] }), bulletinImageDraft && (_jsx("button", { type: "button", className: "bulletin-image-preview-card", onClick: () => setExpandedBulletinImage(bulletinImageDraft), "aria-label": "Open selected bulletin image", children: _jsx("img", { className: "bulletin-image-preview", src: bulletinImageDraft, alt: "Selected bulletin upload" }) })), _jsxs("div", { className: "bulletin-composer-actions", children: [_jsxs("span", { className: "bulletin-char-count", children: [bulletinDraft.trim().length, "/800"] }), _jsx("button", { type: "submit", disabled: isPostingBulletin || (!bulletinDraft.trim() && !bulletinImageDraft), children: isPostingBulletin ? 'Posting…' : 'Post' })] })] })] }))] }), expandedBulletinImage && (_jsx("div", { className: "bulletin-image-modal", role: "dialog", "aria-modal": "true", "aria-label": "Bulletin image viewer", onClick: () => setExpandedBulletinImage(null), children: _jsxs("div", { className: "bulletin-image-modal-dialog", onClick: (event) => event.stopPropagation(), children: [_jsx("button", { type: "button", className: "bulletin-image-modal-close", onClick: () => setExpandedBulletinImage(null), "aria-label": "Close bulletin image", children: "\u2715" }), _jsx("img", { className: "bulletin-image-modal-image", src: expandedBulletinImage, alt: "Expanded bulletin post" })] }) })), _jsxs("section", { className: `stats-card ${isStatsCollapsed ? 'stats-card-collapsed' : ''}`, "aria-label": "Daily statistics", children: [_jsxs("div", { className: "stats-card-header", children: [_jsx("h3", { children: "Statistics" }), _jsx("button", { type: "button", className: "profile-collapse-button", onClick: () => setIsStatsCollapsed((current) => !current), "aria-expanded": !isStatsCollapsed, "aria-controls": "statistics-panel-body", "aria-label": isStatsCollapsed ? 'Expand statistics' : 'Minimize statistics', title: isStatsCollapsed ? 'Expand statistics' : 'Minimize statistics', children: isStatsCollapsed ? '▢' : '—' })] }), !isStatsCollapsed && (_jsxs("div", { id: "statistics-panel-body", className: "stats-grid", children: [_jsxs("div", { className: "stats-item", children: [_jsx("span", { className: "stats-label", children: "Daily visits" }), _jsx("span", { className: "stats-value", children: dailyVisits })] }), _jsxs("div", { className: "stats-item", children: [_jsx("span", { className: "stats-label", children: "Daily users" }), _jsx("span", { className: "stats-value", children: dailyUsers })] }), _jsxs("div", { className: "stats-item", children: [_jsx("span", { className: "stats-label", children: "Reading time (all)" }), _jsx("span", { className: "stats-value", children: formatMinutesToDuration(totalReadingMinutes) })] }), _jsxs("div", { className: "stats-item", children: [_jsx("span", { className: "stats-label", children: "Active users" }), _jsxs("span", { className: "stats-value", children: [activeReaderCount, " / ", activeReaderLimit] })] }), _jsxs("div", { className: "stats-item", children: [_jsx("span", { className: "stats-label", children: "Observers" }), _jsx("span", { className: "stats-value", children: observerCount })] })] })), !isStatsCollapsed && !profile.isObserver && (_jsxs("div", { className: "stats-day-streak", children: [_jsx("span", { className: "stats-label", children: "Day streak" }), _jsxs("span", { className: "stats-day-streak-value", children: [_jsx("span", { "aria-hidden": "true", children: "\uD83D\uDD25" }), Math.max(0, Math.floor(Number(profile.dayStreak) || 0))] })] })), !isStatsCollapsed && (_jsxs("div", { className: "stats-top-readers", children: [_jsx("span", { className: "stats-label", children: "Daily top readers" }), _jsx("ul", { className: "stats-top-readers-list", children: ['🥇', '🥈', '🥉'].map((medal, index) => {
+                                        })) }), _jsxs("form", { className: "bulletin-composer", onSubmit: submitBulletinPost, children: [_jsx("label", { htmlFor: "bulletinText", children: "Post to today's board" }), _jsx("textarea", { id: "bulletinText", value: bulletinDraft, onChange: (event) => setBulletinDraft(event.target.value), maxLength: 800, rows: 3, placeholder: "Share a reading update, quote, quick note, or pair it with one image..." }), _jsxs("div", { className: "bulletin-image-upload-row", children: [_jsx("label", { className: "bulletin-image-upload-button", htmlFor: "bulletinImageUpload", children: "Add image" }), _jsx("input", { id: "bulletinImageUpload", className: "bulletin-image-upload-input", type: "file", accept: "image/*", onChange: handleBulletinImageUpload }), bulletinImageDraft && (_jsx("button", { type: "button", className: "bulletin-image-remove-button", onClick: () => setBulletinImageDraft(''), children: "Remove image" }))] }), bulletinImageDraft && (_jsx("button", { type: "button", className: "bulletin-image-preview-card", onClick: () => setExpandedBulletinImage(bulletinImageDraft), "aria-label": "Open selected bulletin image", children: _jsx("img", { className: "bulletin-image-preview", src: bulletinImageDraft, alt: "Selected bulletin upload" }) })), _jsxs("div", { className: "bulletin-composer-actions", children: [_jsxs("span", { className: "bulletin-char-count", children: [bulletinDraft.trim().length, "/800"] }), _jsx("button", { type: "submit", disabled: isPostingBulletin || (!bulletinDraft.trim() && !bulletinImageDraft), children: isPostingBulletin ? 'Posting…' : 'Post' })] })] })] }))] }), profile && !profile.isObserver && (_jsxs("section", { ref: mailboxBoardRef, className: `bulletin-board mailbox-board ${isMailboxCollapsed ? 'bulletin-board-collapsed' : ''}`, "aria-label": "Private mailbox", children: [_jsxs("div", { className: "bulletin-board-header", children: [_jsxs("div", { className: "bulletin-board-header-main", children: [_jsx("h3", { children: "Private Mailbox" }), _jsx("p", { children: "Separate from public Chat and Forum; reader names are not verified. Messages are kept for two days." })] }), _jsx("button", { type: "button", className: "profile-collapse-button", onClick: () => setIsMailboxCollapsed((current) => !current), "aria-expanded": !isMailboxCollapsed, "aria-controls": "mailbox-board-body", "aria-label": isMailboxCollapsed ? 'Open mailbox' : 'Close mailbox', title: isMailboxCollapsed ? 'Open mailbox' : 'Close mailbox', children: isMailboxCollapsed ? '▢' : '—' })] }), !isMailboxCollapsed && (_jsxs("div", { id: "mailbox-board-body", className: "mailbox-board-body", children: [_jsxs("div", { className: "mailbox-tabs", role: "tablist", "aria-label": "Mailbox folders", children: [_jsxs("button", { type: "button", role: "tab", "aria-selected": mailboxView === 'inbox', className: mailboxView === 'inbox' ? 'mailbox-tab mailbox-tab-active' : 'mailbox-tab', onClick: () => setMailboxView('inbox'), children: ["Inbox", mailboxUnreadCount > 0 ? ` (${mailboxUnreadCount})` : ''] }), _jsx("button", { type: "button", role: "tab", "aria-selected": mailboxView === 'sent', className: mailboxView === 'sent' ? 'mailbox-tab mailbox-tab-active' : 'mailbox-tab', onClick: () => setMailboxView('sent'), children: "Sent" })] }), _jsx("div", { className: "mailbox-feed", role: "feed", "aria-live": "polite", children: mailboxVisibleMessages.length === 0 ? (_jsx("p", { className: "mailbox-empty", children: mailboxView === 'inbox' ? 'No messages in your inbox.' : 'No sent messages yet.' })) : mailboxVisibleMessages.map((message) => {
+                                            const isIncoming = message.toUsername.toLowerCase() === profile.username.toLowerCase();
+                                            const isUnread = isIncoming && message.readAt === null;
+                                            return (_jsxs("article", { className: `mailbox-message ${isUnread ? 'mailbox-message-unread' : ''}`, children: [_jsxs("div", { className: "mailbox-message-header", children: [_jsx("strong", { children: isIncoming ? `From ${message.fromUsername}` : `To ${message.toUsername}` }), _jsx("time", { dateTime: new Date(message.createdAt).toISOString(), children: formatRelativeTime(message.createdAt, browserNow) })] }), _jsx("p", { className: "mailbox-message-text", children: message.text }), isIncoming && (_jsxs("div", { className: "mailbox-message-actions", children: [isUnread && _jsx("span", { className: "mailbox-unread-label", children: "New" }), _jsx("button", { type: "button", onClick: () => replyToMailboxMessage(message), children: "Reply" })] }))] }, message.messageId));
+                                        }) }), _jsxs("form", { className: "mailbox-composer", onSubmit: submitMailboxMessage, children: [_jsx("label", { htmlFor: "mailboxRecipient", children: "To" }), _jsxs("select", { id: "mailboxRecipient", value: mailboxRecipient, onChange: (event) => setMailboxRecipient(event.target.value), children: [_jsx("option", { value: "", children: "Choose a reader" }), mailboxRecipientOptions.map((reader) => (_jsx("option", { value: reader.username, children: reader.username }, reader.username)))] }), _jsx("label", { htmlFor: "mailboxMessageText", children: "Message" }), _jsx("textarea", { id: "mailboxMessageText", ref: mailboxTextareaRef, value: mailboxDraft, onChange: (event) => setMailboxDraft(event.target.value), maxLength: 2000, rows: 3, placeholder: "Write a private note..." }), _jsxs("div", { className: "mailbox-composer-actions", children: [_jsxs("span", { children: [mailboxDraft.trim().length, "/2000"] }), _jsx("button", { type: "submit", disabled: isSendingMailboxMessage || !mailboxRecipient || !mailboxDraft.trim(), children: isSendingMailboxMessage ? 'Sending…' : 'Send message' })] })] })] }))] })), expandedBulletinImage && (_jsx("div", { className: "bulletin-image-modal", role: "dialog", "aria-modal": "true", "aria-label": "Bulletin image viewer", onClick: () => setExpandedBulletinImage(null), children: _jsxs("div", { className: "bulletin-image-modal-dialog", onClick: (event) => event.stopPropagation(), children: [_jsx("button", { type: "button", className: "bulletin-image-modal-close", onClick: () => setExpandedBulletinImage(null), "aria-label": "Close bulletin image", children: "\u2715" }), _jsx("img", { className: "bulletin-image-modal-image", src: expandedBulletinImage, alt: "Expanded bulletin post" })] }) })), _jsxs("section", { className: `stats-card ${isStatsCollapsed ? 'stats-card-collapsed' : ''}`, "aria-label": "Daily statistics", children: [_jsxs("div", { className: "stats-card-header", children: [_jsx("h3", { children: "Statistics" }), _jsx("button", { type: "button", className: "profile-collapse-button", onClick: () => setIsStatsCollapsed((current) => !current), "aria-expanded": !isStatsCollapsed, "aria-controls": "statistics-panel-body", "aria-label": isStatsCollapsed ? 'Expand statistics' : 'Minimize statistics', title: isStatsCollapsed ? 'Expand statistics' : 'Minimize statistics', children: isStatsCollapsed ? '▢' : '—' })] }), !isStatsCollapsed && (_jsxs("div", { id: "statistics-panel-body", className: "stats-grid", children: [_jsxs("div", { className: "stats-item", children: [_jsx("span", { className: "stats-label", children: "Daily visits" }), _jsx("span", { className: "stats-value", children: dailyVisits })] }), _jsxs("div", { className: "stats-item", children: [_jsx("span", { className: "stats-label", children: "Daily users" }), _jsx("span", { className: "stats-value", children: dailyUsers })] }), _jsxs("div", { className: "stats-item", children: [_jsx("span", { className: "stats-label", children: "Reading time (all)" }), _jsx("span", { className: "stats-value", children: formatMinutesToDuration(totalReadingMinutes) })] }), _jsxs("div", { className: "stats-item", children: [_jsx("span", { className: "stats-label", children: "Active users" }), _jsxs("span", { className: "stats-value", children: [activeReaderCount, " / ", activeReaderLimit] })] }), _jsxs("div", { className: "stats-item", children: [_jsx("span", { className: "stats-label", children: "Observers" }), _jsx("span", { className: "stats-value", children: observerCount })] })] })), !isStatsCollapsed && !profile.isObserver && (_jsxs("div", { className: "stats-day-streak", children: [_jsx("span", { className: "stats-label", children: "Day streak" }), _jsxs("span", { className: "stats-day-streak-value", children: [_jsx("span", { "aria-hidden": "true", children: "\uD83D\uDD25" }), Math.max(0, Math.floor(Number(profile.dayStreak) || 0))] })] })), !isStatsCollapsed && (_jsxs("div", { className: "stats-top-readers", children: [_jsx("span", { className: "stats-label", children: "Daily top readers" }), _jsx("ul", { className: "stats-top-readers-list", children: ['🥇', '🥈', '🥉'].map((medal, index) => {
                                             const reader = topDailyReaders[index];
                                             return (_jsxs("li", { className: "stats-top-readers-row", children: [_jsx("span", { className: "stats-top-readers-medal", "aria-hidden": "true", children: medal }), _jsx("span", { className: "stats-top-readers-name", children: reader?.username ?? '' })] }, medal));
                                         }) })] }))] }), _jsx("div", { className: "app-leave-row", children: _jsx("button", { type: "button", className: "secondary app-leave-button", disabled: loading, onClick: (event) => {

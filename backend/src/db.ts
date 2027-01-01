@@ -1,5 +1,6 @@
 import path from 'path';
 import { mkdirSync } from 'fs';
+import { randomUUID } from 'node:crypto';
 import sqlite3 from 'sqlite3';
 
 const DEFAULT_ACTIVE_READER_LIMIT = 10;
@@ -7,6 +8,9 @@ const POSITION_SCALE = 10000;
 const INACTIVITY_WINDOW_MS = 60 * 60 * 1000;
 const GHOST_WINDOW_MS = 60 * 60 * 1000;
 const BULLETIN_TEXT_MAX_LENGTH = 800;
+const BULLETIN_IMAGE_DATA_MAX_LENGTH = 1_500_000;
+const MAILBOX_RETENTION_MS = 48 * 60 * 60 * 1000;
+const MAILBOX_TEXT_MAX_LENGTH = 2000;
 const BULLETIN_TIME_ZONE = 'America/New_York';
 const PROFILE_BOOK_SLOT_COUNT = 4;
 const BETWEEN_BOOKS_INDEX = 4;
@@ -340,6 +344,15 @@ export type ChatPing = {
   createdAt: number;
 };
 
+export type MailboxMessage = {
+  messageId: string;
+  fromUsername: string;
+  toUsername: string;
+  text: string;
+  createdAt: number;
+  readAt: number | null;
+};
+
 function toLocalDayKey(date = new Date()): string {
   const parts = bulletinDayKeyFormatter.formatToParts(date);
   const year = parts.find((part) => part.type === 'year')?.value;
@@ -383,7 +396,7 @@ function normalizeBulletinImageData(value: unknown): string {
   if (!trimmed.startsWith('data:image/')) {
     return '';
   }
-  return trimmed.slice(0, 1_500_000);
+  return trimmed;
 }
 
 function normalizeDailyVisitorUsername(value: unknown): string {
@@ -1426,6 +1439,18 @@ export async function ensureSchema() {
     `);
 
     await pool.query(`
+      CREATE TABLE IF NOT EXISTS mailbox_messages (
+        message_id TEXT PRIMARY KEY,
+        from_username TEXT NOT NULL,
+        to_username TEXT NOT NULL,
+        content_text TEXT NOT NULL,
+        created_at BIGINT NOT NULL,
+        read_at BIGINT
+      );
+    `);
+    await pool.query('CREATE INDEX IF NOT EXISTS mailbox_messages_recipient_created_idx ON mailbox_messages (to_username, created_at)');
+
+    await pool.query(`
       CREATE TABLE IF NOT EXISTS chat_pings (
         day_key TEXT NOT NULL,
         target_username TEXT NOT NULL,
@@ -1615,6 +1640,18 @@ export async function ensureSchema() {
       PRIMARY KEY (day_key, message_id)
     );
   `);
+
+  await execSql(`
+    CREATE TABLE IF NOT EXISTS mailbox_messages (
+      message_id TEXT PRIMARY KEY,
+      from_username TEXT NOT NULL,
+      to_username TEXT NOT NULL,
+      content_text TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      read_at INTEGER
+    );
+  `);
+  await execSql('CREATE INDEX IF NOT EXISTS mailbox_messages_recipient_created_idx ON mailbox_messages (to_username, created_at)');
 
   await execSql(`
     CREATE TABLE IF NOT EXISTS chat_pings (
@@ -2361,6 +2398,9 @@ export async function createDailyBulletinPost(input: {
 }): Promise<BulletinPost> {
   const author = typeof input.author === 'string' ? input.author.trim().slice(0, 60) : '';
   const text = normalizeBulletinText(input.text);
+  if (typeof input.imageData === 'string' && input.imageData.length > BULLETIN_IMAGE_DATA_MAX_LENGTH) {
+    throw new Error('Image exceeds the maximum supported size. Please upload a smaller image.');
+  }
   const imageData = normalizeBulletinImageData(input.imageData);
   if (!author) {
     throw new Error('author is required');
@@ -2434,6 +2474,149 @@ async function purgeStaleChatRowsForToday(): Promise<string> {
 
 export async function maintainChatRetention(): Promise<void> {
   await purgeStaleChatRowsForToday();
+}
+
+function mapMailboxMessageRow(row: any): MailboxMessage {
+  return {
+    messageId: String(row.message_id ?? ''),
+    fromUsername: typeof row.from_username === 'string' ? row.from_username : '',
+    toUsername: typeof row.to_username === 'string' ? row.to_username : '',
+    text: typeof row.content_text === 'string' ? row.content_text : '',
+    createdAt: Number(row.created_at ?? 0),
+    readAt: row.read_at === null || row.read_at === undefined ? null : Number(row.read_at),
+  };
+}
+
+async function purgeExpiredMailboxMessages(): Promise<void> {
+  const cutoff = Date.now() - MAILBOX_RETENTION_MS;
+  if (databaseType === 'postgres') {
+    await pool.query('DELETE FROM mailbox_messages WHERE created_at < $1', [cutoff]);
+    return;
+  }
+  await runSql('DELETE FROM mailbox_messages WHERE created_at < ?', [cutoff]);
+}
+
+export async function maintainMailboxRetention(): Promise<void> {
+  await purgeExpiredMailboxMessages();
+}
+
+export async function listAllMailboxMessages(): Promise<MailboxMessage[]> {
+  await purgeExpiredMailboxMessages();
+
+  if (databaseType === 'postgres') {
+    const result = await pool.query(
+      `SELECT message_id, from_username, to_username, content_text, created_at, read_at
+       FROM mailbox_messages
+       ORDER BY created_at DESC, message_id DESC`
+    );
+    return (result.rows as any[]).map(mapMailboxMessageRow);
+  }
+
+  const rows = await allSql<any>(
+    `SELECT message_id, from_username, to_username, content_text, created_at, read_at
+     FROM mailbox_messages
+     ORDER BY created_at DESC, message_id DESC`
+  );
+  return rows.map(mapMailboxMessageRow);
+}
+
+export async function listMailboxMessages(username: string): Promise<MailboxMessage[]> {
+  const safeUsername = typeof username === 'string' ? username.trim().slice(0, 60) : '';
+  if (!safeUsername) {
+    return [];
+  }
+
+  await purgeExpiredMailboxMessages();
+
+  if (databaseType === 'postgres') {
+    const result = await pool.query(
+      `SELECT message_id, from_username, to_username, content_text, created_at, read_at
+       FROM mailbox_messages
+       WHERE lower(from_username) = lower($1) OR lower(to_username) = lower($1)
+       ORDER BY created_at ASC, message_id ASC`,
+      [safeUsername]
+    );
+    return (result.rows as any[]).map(mapMailboxMessageRow);
+  }
+
+  const rows = await allSql<any>(
+    `SELECT message_id, from_username, to_username, content_text, created_at, read_at
+     FROM mailbox_messages
+     WHERE lower(from_username) = lower(?) OR lower(to_username) = lower(?)
+     ORDER BY created_at ASC, message_id ASC`,
+    [safeUsername, safeUsername]
+  );
+  return rows.map(mapMailboxMessageRow);
+}
+
+export async function createMailboxMessage(input: { fromUsername: string; toUsername: string; text: string }): Promise<MailboxMessage> {
+  const fromUsername = typeof input.fromUsername === 'string' ? input.fromUsername.trim().slice(0, 60) : '';
+  const toUsername = typeof input.toUsername === 'string' ? input.toUsername.trim().slice(0, 60) : '';
+  const text = typeof input.text === 'string' ? input.text.trim() : '';
+  if (!fromUsername || !toUsername || !text) {
+    throw new Error('fromUsername, toUsername, and text are required.');
+  }
+  if (fromUsername.toLowerCase() === toUsername.toLowerCase()) {
+    throw new Error('You cannot send a private message to yourself.');
+  }
+  if (text.length > MAILBOX_TEXT_MAX_LENGTH) {
+    throw new Error(`Mailbox messages cannot exceed ${MAILBOX_TEXT_MAX_LENGTH} characters.`);
+  }
+
+  await purgeExpiredMailboxMessages();
+  const message: MailboxMessage = {
+    messageId: randomUUID(),
+    fromUsername,
+    toUsername,
+    text,
+    createdAt: Date.now(),
+    readAt: null,
+  };
+
+  if (databaseType === 'postgres') {
+    await pool.query(
+      `INSERT INTO mailbox_messages (message_id, from_username, to_username, content_text, created_at, read_at)
+       VALUES ($1, $2, $3, $4, $5, NULL)`,
+      [message.messageId, message.fromUsername, message.toUsername, message.text, message.createdAt]
+    );
+    return message;
+  }
+
+  await runSql(
+    `INSERT INTO mailbox_messages (message_id, from_username, to_username, content_text, created_at, read_at)
+     VALUES (?, ?, ?, ?, ?, NULL)`,
+    [message.messageId, message.fromUsername, message.toUsername, message.text, message.createdAt]
+  );
+  return message;
+}
+
+export async function markMailboxMessageRead(messageId: string, recipient: string): Promise<boolean> {
+  const safeId = typeof messageId === 'string' ? messageId.trim().slice(0, 80) : '';
+  const safeRecipient = typeof recipient === 'string' ? recipient.trim().slice(0, 60) : '';
+  if (!safeId || !safeRecipient) {
+    return false;
+  }
+
+  await purgeExpiredMailboxMessages();
+  const readAt = Date.now();
+  if (databaseType === 'postgres') {
+    const result = await pool.query(
+      `UPDATE mailbox_messages SET read_at = COALESCE(read_at, $1)
+       WHERE message_id = $2 AND lower(to_username) = lower($3)`,
+      [readAt, safeId, safeRecipient]
+    );
+    return Number(result.rowCount ?? 0) > 0;
+  }
+
+  await runSql(
+    'UPDATE mailbox_messages SET read_at = COALESCE(read_at, ?) WHERE message_id = ? AND lower(to_username) = lower(?)',
+    [readAt, safeId, safeRecipient]
+  );
+  const row = await getSql<{ message_id?: string }>(
+    'SELECT message_id FROM mailbox_messages WHERE message_id = ? AND lower(to_username) = lower(?)',
+    [safeId, safeRecipient]
+  );
+  return Boolean(row);
 }
 
 export async function listChatMessages(requestedDayKey: string, afterId: number): Promise<{ dayKey: string; messages: ChatMessage[]; messageIds: number[]; likeCounts: Record<string, number> }> {
@@ -2598,6 +2781,9 @@ export async function createChatMessage(input: {
 }): Promise<ChatMessage> {
   const author = typeof input.author === 'string' ? input.author.trim().slice(0, 60) : '';
   const text = normalizeBulletinText(input.text);
+  if (typeof input.imageData === 'string' && input.imageData.length > BULLETIN_IMAGE_DATA_MAX_LENGTH) {
+    throw new Error('Image exceeds the maximum supported size. Please upload a smaller image.');
+  }
   const imageData = normalizeBulletinImageData(input.imageData);
   const toUsername = typeof input.toUsername === 'string' ? input.toUsername.trim().slice(0, 60) : '';
   const toAvatarIcon = toUsername ? normalizeAvatarIcon(input.toAvatarIcon) : '';

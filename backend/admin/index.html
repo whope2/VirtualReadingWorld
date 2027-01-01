@@ -9,7 +9,8 @@
     * { box-sizing: border-box; }
     body { margin: 0; }
     header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 18px 24px; background: #17324a; color: #fff; }
-    header h1 { margin: 0 auto 0 0; font-size: 1.25rem; }
+    .header-title { margin-right: auto; }
+    header h1 { margin: 0; font-size: 1.25rem; }
     button, input { font: inherit; }
     button { border: 1px solid #b8c5d0; border-radius: 6px; background: #fff; padding: 7px 10px; cursor: pointer; color: #17324a; }
     button:hover { background: #edf4fa; }
@@ -34,8 +35,13 @@
     th { color: #607181; background: #f8fafb; font-weight: 650; white-space: nowrap; }
     td { max-width: 420px; overflow-wrap: anywhere; }
     details summary { cursor: pointer; color: #245c86; }
+    .profile-details-toggle { display: inline-block; padding: 6px 9px; border: 1px solid #b8c5d0; border-radius: 6px; background: #fff; color: #17324a; font-size: .82rem; list-style: none; }
+    .profile-details-toggle::-webkit-details-marker { display: none; }
+    .profile-details-toggle:hover { background: #edf4fa; }
+    .profile-details-empty { color: #71808d; font-size: .82rem; }
     .book-list { padding: 8px 0 0 16px; }
     .book-list div { margin: 4px 0; }
+    #readers-table { min-width: 1500px; }
     .muted { color: #71808d; }
     .post-list { display: grid; gap: 0; }
     .post { display: grid; grid-template-columns: minmax(150px, 220px) 1fr auto; gap: 12px; align-items: start; padding: 12px 14px; border-bottom: 1px solid #edf0f3; }
@@ -55,16 +61,17 @@
   <main>
     <div class="toolbar"><span id="updated">Loading…</span><span id="error" role="alert"></span></div>
     <div class="notice">
-      <strong>Private admin view.</strong> Open it through an SSH tunnel; it is not routed by the public website. The most recent device type and browser are estimates from the last profile access; older device history, page views, and completed session durations were not collected. Chat and Bulletin content is retained for two days. Permanent deletion removes reader-linked records, but anonymous aggregate visit counts cannot be attributed or reversed.
+      <strong>Private admin view.</strong> Open it through an SSH tunnel; it is not routed by the public website. The most recent device type and browser are estimates from the last profile access; older device history, page views, and completed session durations were not collected. Chat, Bulletin, and private mailbox content is retained for two days. Permanent deletion removes reader-linked records, but anonymous aggregate visit counts cannot be attributed or reversed.
       <br>From your computer run <code>gcloud compute ssh whope2@instance-2 --project=first-project-297916 --zone=us-east4-a -- -L 4400:127.0.0.1:4000</code>, keep it open, then visit <code>http://127.0.0.1:4400/admin</code>.
     </div>
     <div id="metrics" class="metrics"></div>
     <section>
       <h2>Reader profiles and books</h2>
       <div class="section-tools"><input id="reader-filter" type="search" placeholder="Filter by reader, status, or book" aria-label="Filter readers"></div>
-      <div class="table-wrap"><table><thead><tr><th>Reader</th><th>Status</th><th>Activity</th><th>Last login day</th><th>Streak</th><th>Last device / browser</th><th>Books and profile details</th><th>Action</th></tr></thead><tbody id="readers"></tbody></table></div>
+      <div class="table-wrap"><table id="readers-table"><thead><tr><th>Reader</th><th>Status</th><th>Activity</th><th>Last login day</th><th>Streak</th><th>Last device / browser</th><th>CR</th><th>TBRs</th><th>Recs</th><th>Profile info</th><th>Action</th></tr></thead><tbody id="readers"></tbody></table></div>
     </section>
     <section><h2>Live Book Chat · retained messages</h2><div id="chat" class="post-list"></div></section>
+    <section><h2>Private Mailbox · retained messages</h2><div id="mailbox" class="post-list"></div></section>
     <section><h2>Daily Bulletin · retained posts</h2><div id="forum" class="post-list"></div></section>
     <section><h2>Today's top readers</h2><div class="table-wrap"><table><thead><tr><th>Reader</th><th>Reading time today</th></tr></thead><tbody id="top-readers"></tbody></table></div></section>
   </main>
@@ -87,6 +94,21 @@
     return hours ? `${hours}h ${minutes}m (active)` : `${minutes}m (active)`;
   };
   const appendCell = (row, value) => row.append(element('td', value));
+  function appendProfileDetailsCell(row, summaryText, lines) {
+    const cell = element('td');
+    if (!lines.length) {
+      cell.append(element('span', 'None', 'profile-details-empty'));
+      row.append(cell);
+      return;
+    }
+    const details = element('details');
+    const summary = element('summary', summaryText, 'profile-details-toggle');
+    const list = element('div', undefined, 'book-list');
+    for (const line of lines) list.append(element('div', line));
+    details.append(summary, list);
+    cell.append(details);
+    row.append(cell);
+  }
   function renderReaders() {
     const body = byId('readers');
     body.replaceChildren();
@@ -97,13 +119,14 @@
           reader.status,
           ...reader.books.map((book) => `${book.title} ${book.author}`),
           ...reader.recommendations.map((book) => `${book.title} ${book.author} ${book.length} ${book.bookReview}`),
+          ...reader.tbrBooks.map((book) => `${book.title} ${book.author} ${book.length} ${book.reason}`),
         ].join(' ').toLowerCase();
       return searchable.includes(filter);
     });
     if (!readers.length) {
       const row = element('tr');
       const cell = element('td', 'No matching readers.');
-      cell.colSpan = 8;
+      cell.colSpan = 11;
       row.append(cell);
       body.append(row);
       return;
@@ -119,33 +142,35 @@
       deviceCell.append(element('div', `${reader.lastDeviceType} · ${reader.lastBrowserName}`));
       if (reader.lastDeviceAccessAt) deviceCell.append(element('div', formatDate(reader.lastDeviceAccessAt), 'muted'));
       row.append(deviceCell);
-      const detailsCell = element('td');
-      const details = element('details');
-      const summary = element('summary', `${reader.books.filter((book) => book.title).length} titled books · profile details`);
-      const list = element('div', undefined, 'book-list');
+      const currentReadLines = [];
       for (const [index, book] of reader.books.entries()) {
         if (!book.title && !book.author && !book.feeling) continue;
         const progressUnit = book.progressMode === 'audio' ? 'min' : 'pages';
-        list.append(element('div', `Book ${index + 1}: ${book.title || '(untitled)'}${book.author ? ` — ${book.author}` : ''} · ${book.format} · ${book.currentProgress}/${book.totalProgress} ${progressUnit} · rating ${book.currentRating}/5 · ${book.likeCount} likes${book.feelingLikeCount ? ` · ${book.feelingLikeCount} feeling likes` : ''}${book.hasImage ? ' · cover image stored' : ''}${book.feeling ? ` · feeling: ${book.feeling}` : ''}`));
+        currentReadLines.push(`Book ${index + 1}: ${book.title || '(untitled)'}${book.author ? ` — ${book.author}` : ''} · ${book.format} · ${book.currentProgress}/${book.totalProgress} ${progressUnit} · rating ${book.currentRating}/5 · ${book.likeCount} likes${book.feelingLikeCount ? ` · ${book.feelingLikeCount} feeling likes` : ''}${book.hasImage ? ' · cover image stored' : ''}${book.feeling ? ` · feeling: ${book.feeling}` : ''}`);
       }
-        if (reader.recommendations.length) {
-          list.append(element('div', `Book Recommendations (${reader.recommendations.length})`));
-          for (const [index, book] of reader.recommendations.entries()) {
-            list.append(element('div', `Recommendation ${index + 1}: ${book.title || '(untitled)'}${book.author ? ` — ${book.author}` : ''}${book.length ? ` · ${book.length} pages` : ''} · ${book.rating}/5 · ${book.format}${book.hasImage ? ' · cover image stored' : ''}${book.bookReview ? ` · review: ${book.bookReview}` : ''}`));
-          }
-        }
-      if (reader.aboutMeBio) list.append(element('div', `About me: ${reader.aboutMeBio}`));
-      if (reader.aboutMeLink) list.append(element('div', `Link: ${reader.aboutMeLink}`));
-      if (reader.booksRead != null || reader.readingGoal != null) list.append(element('div', `Yearly reading: ${reader.booksRead ?? '—'} / ${reader.readingGoal ?? '—'}`));
-      list.append(element('div', `Current book slot: ${reader.currentBookIndex + 1} · ${reader.currentBook || '—'}${reader.currentAuthor ? ` by ${reader.currentAuthor}` : ''} · progress ${reader.currentPage}/${reader.totalPageCount} ${reader.progressMode === 'audio' ? 'min' : 'pages'}`));
-      list.append(element('div', `Favorite authors: ${reader.favoriteAuthors.length ? reader.favoriteAuthors.join(', ') : '—'}`));
-      list.append(element('div', `Scene: ${reader.backgroundScene || '—'} · position ${reader.positionX.toFixed(3)}, ${reader.positionY.toFixed(3)}${reader.hasAvatarImage ? ' · custom avatar image stored' : ''}`));
-      if (!list.childElementCount) list.append(element('div', 'No additional book or profile details.'));
-      details.append(summary, list);
-      detailsCell.append(details);
-      row.append(detailsCell);
+      const tbrBooks = reader.tbrBooks.filter((book) => book.title || book.author || book.reason);
+      const tbrLines = [];
+      for (const [index, book] of reader.tbrBooks.entries()) {
+        if (!book.title && !book.author && !book.reason) continue;
+        tbrLines.push(`TBR ${index + 1}: ${book.title || '(untitled)'}${book.author ? ` — ${book.author}` : ''}${book.length ? ` · ${book.length} pages` : ''}${book.likeCount ? ` · ${book.likeCount} likes` : ''}${book.reasonLikeCount ? ` · ${book.reasonLikeCount} reason likes` : ''}${book.hasImage ? ' · cover image stored' : ''}${book.reason ? ` · reason: ${book.reason}` : ''}`);
+      }
+      const recLines = reader.recommendations.map((book, index) => (
+        `Recommendation ${index + 1}: ${book.title || '(untitled)'}${book.author ? ` — ${book.author}` : ''}${book.length ? ` · ${book.length} pages` : ''} · ${book.rating}/5 · ${book.format}${book.hasImage ? ' · cover image stored' : ''}${book.bookReview ? ` · review: ${book.bookReview}` : ''}`
+      ));
+      const profileLines = [];
+      if (reader.aboutMeBio) profileLines.push(`About me: ${reader.aboutMeBio}`);
+      if (reader.aboutMeLink) profileLines.push(`Link: ${reader.aboutMeLink}`);
+      if (reader.booksRead != null || reader.readingGoal != null) profileLines.push(`Yearly reading: ${reader.booksRead ?? '—'} / ${reader.readingGoal ?? '—'}`);
+      profileLines.push(`Current book slot: ${reader.currentBookIndex + 1} · ${reader.currentBook || '—'}${reader.currentAuthor ? ` by ${reader.currentAuthor}` : ''} · progress ${reader.currentPage}/${reader.totalPageCount} ${reader.progressMode === 'audio' ? 'min' : 'pages'}`);
+      profileLines.push(`Favorite authors: ${reader.favoriteAuthors.length ? reader.favoriteAuthors.join(', ') : '—'}`);
+      profileLines.push(`Scene: ${reader.backgroundScene || '—'} · position ${reader.positionX.toFixed(3)}, ${reader.positionY.toFixed(3)}${reader.hasAvatarImage ? ' · custom avatar image stored' : ''}`);
+
+      appendProfileDetailsCell(row, `${currentReadLines.length} books`, currentReadLines);
+      appendProfileDetailsCell(row, `${tbrLines.length} TBRs`, tbrLines);
+      appendProfileDetailsCell(row, `${recLines.length} recs`, recLines);
+      appendProfileDetailsCell(row, 'Profile info', profileLines);
       const actionCell = element('td');
-      if (reader.isActive && !reader.isGhost) {
+      if (reader.isActive) {
         const button = element('button', 'Remove from scene', 'danger');
         button.type = 'button';
         button.addEventListener('click', () => deactivateReader(reader.username));
@@ -189,13 +214,32 @@
       container.append(row);
     }
   }
+  function renderMailbox(messages) {
+    const container = byId('mailbox');
+    container.replaceChildren();
+    if (!messages.length) {
+      container.append(element('p', 'No retained private messages.', 'empty'));
+      return;
+    }
+    for (const message of messages) {
+      const row = element('article', undefined, 'post');
+      const meta = element('div', undefined, 'post-meta');
+      meta.append(element('div', `${message.fromUsername} → ${message.toUsername}`));
+      meta.append(element('div', `${message.messageId} · ${formatDate(message.createdAt)}`));
+      row.append(meta);
+      row.append(element('div', message.text, 'post-content'));
+      row.append(element('div', message.readAt ? `Read · ${formatDate(message.readAt)}` : 'Unread', 'post-meta'));
+      container.append(row);
+    }
+  }
   function render() {
     const stats = snapshot.summary;
     const metrics = [
       ['Profiles', stats.profiles], ['Active readers', `${stats.activeReaders} / ${stats.activeReaderLimit}`],
       ['Visit/login entries today', stats.dailyVisits], ['Unique readers today', stats.dailyUsers],
       ['Reading time today', `${Math.floor(stats.totalReadingMinutesToday / 60)}h ${stats.totalReadingMinutesToday % 60}m`],
-      ['Retained chat messages', snapshot.chatMessages.length], ['Retained Bulletin posts', snapshot.forumPosts.length],
+      ['Retained chat messages', snapshot.chatMessages.length], ['Retained private messages', snapshot.mailboxMessages.length],
+      ['Retained Bulletin posts', snapshot.forumPosts.length],
     ];
     byId('metrics').replaceChildren(...metrics.map(([label, value]) => {
       const card = element('div', undefined, 'metric');
@@ -204,6 +248,7 @@
     }));
     renderReaders();
     renderPosts('chat', snapshot.chatMessages, 'chat');
+    renderMailbox(snapshot.mailboxMessages);
     renderPosts('forum', snapshot.forumPosts, 'forum');
     const top = byId('top-readers');
     top.replaceChildren();
