@@ -1057,6 +1057,7 @@ function App() {
   const [scenePreview, setScenePreview] = useState('ocean-beach');
   const [isScenePickerOpen, setIsScenePickerOpen] = useState(false);
   const [tbrTransferTargetIndex, setTbrTransferTargetIndex] = useState(0);
+  const [currentBookTbrTransferTargetIndex, setCurrentBookTbrTransferTargetIndex] = useState(0);
   const [avatarIconDraft, setAvatarIconDraft] = useState('📚');
   const [avatarImageData, setAvatarImageData] = useState('');
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
@@ -2991,6 +2992,31 @@ function App() {
     window.requestAnimationFrame(() => {
       currentBookEditorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       window.requestAnimationFrame(() => document.getElementById('currentBook')?.focus({ preventScroll: true }));
+    });
+  };
+  const transferCurrentBookToTbr = () => {
+    const sourceBook = profileForm.books[safeEditingBookIndex];
+    if (!sourceBook?.title.trim()) return;
+    const totalPages = sourceBook.format === 'audiobook'
+      ? ''
+      : normalizeRecommendationLength(sourceBook.totalProgress);
+    const length = Number(totalPages) > 0 ? totalPages : '';
+    setProfileForm((current) => ({
+      ...current,
+      editingTbrBookIndex: currentBookTbrTransferTargetIndex,
+      tbrBooks: current.tbrBooks.map((book, index) => index === currentBookTbrTransferTargetIndex
+        ? {
+          ...book,
+          title: sourceBook.title,
+          author: sourceBook.author,
+          imageData: sourceBook.imageData,
+          length,
+        }
+        : book),
+    }));
+    window.requestAnimationFrame(() => {
+      document.getElementById('tbrBookTitle')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      window.requestAnimationFrame(() => document.getElementById('tbrBookTitle')?.focus({ preventScroll: true }));
     });
   };
   const recommendationSourceBookOptions = BOOK_SLOT_OPTIONS.filter((slot) => Boolean(profileForm.books[slot.index]?.title.trim()));
@@ -5255,7 +5281,10 @@ function App() {
                     <div
                       className="recent-status-control"
                       onBlur={(event) => {
-                        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                        const relatedTarget = event.relatedTarget;
+                        const focusMovedToUpdate = relatedTarget instanceof Element
+                          && Boolean(relatedTarget.closest('.status-update-button'));
+                        if (!event.currentTarget.contains(relatedTarget as Node | null) && !focusMovedToUpdate) {
                           setIsRecentStatusListOpen(false);
                         }
                       }}
@@ -5283,7 +5312,10 @@ function App() {
                         aria-expanded={profile.recentStatuses?.length ? isRecentStatusListOpen : undefined}
                         aria-controls={profile.recentStatuses?.length ? 'recent-status-options' : undefined}
                       />
-                      <span className="bulletin-char-count profile-field-char-count">{statusText.length}/96</span>
+                      <div className="status-hint-row">
+                        <p className="progress-hint">A short witty one-liner is ideal.</p>
+                        <span className="bulletin-char-count profile-field-char-count status-char-count">{statusText.length}/96</span>
+                      </div>
                       {isRecentStatusListOpen && profile.recentStatuses && profile.recentStatuses.length > 0 && (
                         <div id="recent-status-options" className="recent-status-menu" role="listbox" aria-label="Recent statuses">
                           {profile.recentStatuses.map((recentStatus, index) => (
@@ -5306,12 +5338,12 @@ function App() {
                         </div>
                       )}
                     </div>
-                    <p className="progress-hint">A short witty one-liner is ideal.</p>
                     <div className="profile-section-action-row">
                       <button
                         type="button"
-                        className="secondary profile-partial-save-button"
+                        className="secondary profile-partial-save-button status-update-button"
                         onClick={() => {
+                          setIsRecentStatusListOpen(false);
                           void saveStatusAndMood();
                         }}
                         disabled={loading}
@@ -5387,7 +5419,7 @@ function App() {
                 </div>
                 <div className="profile-field profile-field-divider">
                   <div className="simple-divider" aria-hidden="true" />
-                  <label>Editing current books</label>
+                  <label>Current Reads (CR)</label>
                   <div className="book-slot-tabs" role="tablist" aria-label="Book slots">
                     {BOOK_SLOT_OPTIONS.map((slot) => (
                       <button
@@ -5680,17 +5712,57 @@ function App() {
                       </>
                     )}
                   </div>
-                  <div className="profile-section-action-row">
-                    <button
-                      type="button"
-                      className="secondary profile-partial-save-button"
-                      onClick={() => {
-                        void saveBookInformation();
-                      }}
-                      disabled={loading}
-                    >
-                      {loading ? 'Updating…' : 'Update'}
-                    </button>
+                  <div className={`profile-section-action-row ${!isEditingBetweenBooks ? 'tbr-section-action-row' : ''}`}>
+                    {!isEditingBetweenBooks && (
+                      <div className="tbr-transfer-top-row">
+                        <div className="tbr-transfer-controls">
+                          <label htmlFor="currentBookTbrTransferTarget">To</label>
+                          <select
+                            id="currentBookTbrTransferTarget"
+                            className="tbr-transfer-slot-select"
+                            value={currentBookTbrTransferTargetIndex}
+                            onChange={(event) => setCurrentBookTbrTransferTargetIndex(Number(event.target.value))}
+                            aria-describedby="currentBookTbrTransferCaption"
+                          >
+                            {BOOK_SLOT_OPTIONS.map((slot) => (
+                              <option key={`current-book-tbr-target-${slot.index}`} value={slot.index}>TBR {slot.index + 1}</option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            className="secondary profile-partial-save-button tbr-transfer-button"
+                            onClick={transferCurrentBookToTbr}
+                            disabled={loading || !editingBook.title.trim()}
+                            title={editingBook.title.trim() ? 'Transfer this current book to the selected TBR slot' : 'Add a title to this current book before transferring'}
+                          >
+                            Transfer
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          className="secondary profile-partial-save-button"
+                          onClick={() => {
+                            void saveBookInformation();
+                          }}
+                          disabled={loading}
+                        >
+                          {loading ? 'Updating…' : 'Update'}
+                        </button>
+                      </div>
+                    )}
+                    {!isEditingBetweenBooks && <span id="currentBookTbrTransferCaption" className="tbr-transfer-caption">Transfer to one of your four TBR slots</span>}
+                    {isEditingBetweenBooks && (
+                      <button
+                        type="button"
+                        className="secondary profile-partial-save-button"
+                        onClick={() => {
+                          void saveBookInformation();
+                        }}
+                        disabled={loading}
+                      >
+                        {loading ? 'Updating…' : 'Update'}
+                      </button>
+                    )}
                   </div>
                 </div>
                 <div className="profile-field profile-field-divider">
@@ -5861,10 +5933,10 @@ function App() {
           </aside>
 
           {!profile.isObserver && (
-            <section className={`bulletin-board recommendations-board ${isRecommendationsCollapsed ? 'bulletin-board-collapsed' : ''}`} aria-label="Book recommendations">
+            <section className={`bulletin-board recommendations-board ${isRecommendationsCollapsed ? 'bulletin-board-collapsed' : ''}`} aria-label="Book Recommendations (Recs)">
               <div className="bulletin-board-header">
                 <div className="bulletin-board-header-main">
-                  <h3>Book Recommendations</h3>
+                  <h3>Book Recommendations (Recs)</h3>
                   <p>Books you have finished and would recommend.</p>
                 </div>
                 <div className="recommendation-header-actions">

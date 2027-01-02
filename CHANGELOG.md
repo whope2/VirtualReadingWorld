@@ -2,6 +2,11 @@
 
 This project uses Semantic Versioning. Update `VERSION` and add an entry here before each cloud release.
 
+## 0.1.41 - 2027-01-01
+
+- Add Current Reads-to-TBR book transfer and clarify the Current Reads and Book Recommendations editor labels.
+- Compact the status hint and character count into one row and improve recent-status menu save behavior.
+
 ## 0.1.40 - 2027-01-01
 
 - Resize Forum and Chat uploads to fit the image data limit, and reject oversized payloads instead of truncating image data.
