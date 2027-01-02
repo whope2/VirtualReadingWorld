@@ -2,6 +2,12 @@
 
 This project uses Semantic Versioning. Update `VERSION` and add an entry here before each cloud release.
 
+## 0.1.42 - 2027-01-02
+
+- Add private, persistent Custom reading scene photos with upload, replacement, and deletion controls; skip Custom during scene navigation when no photo is saved.
+- Preserve Fireplace scene selection and add optional fireplace sound playback.
+- Keep fireworks for holiday logins only while retaining a modest confetti celebration for regular logins.
+
 ## 0.1.41 - 2027-01-01
 
 - Add Current Reads-to-TBR book transfer and clarify the Current Reads and Book Recommendations editor labels.

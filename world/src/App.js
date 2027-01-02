@@ -9,6 +9,7 @@ const POSITION_SCALE = 10000;
 const BETWEEN_BOOKS_INDEX = 4;
 const BOOK_SLOT_COUNT = 4;
 const MAX_FORUM_IMAGE_DATA_URL_LENGTH = 1500000;
+const MAX_CUSTOM_SCENE_IMAGE_DATA_URL_LENGTH = 1500000;
 const BETWEEN_BOOKS_TITLE = 'Between books';
 const BULLETIN_CHAT_CONTEXT_PREFIX = '[Bulletin reply] ';
 const STATUS_CHAT_CONTEXT_PREFIX = '[Status reply] ';
@@ -78,6 +79,14 @@ const SCENE_OPTIONS = [
         overlay: 'linear-gradient(135deg, rgba(64, 42, 24, 0.26), rgba(132, 98, 62, 0.22))',
     },
     {
+        label: 'Fireplace',
+        shortLabel: 'Fireplace',
+        value: 'fireplace',
+        imagePath: 'fireplace.jpeg',
+        overlay: 'linear-gradient(135deg, rgba(40, 16, 8, 0.16), rgba(116, 48, 16, 0.12))',
+        badge: '🔊',
+    },
+    {
         label: 'Café',
         shortLabel: 'Café',
         value: 'cafe',
@@ -91,6 +100,13 @@ const SCENE_OPTIONS = [
         imagePath: 'rain.jpg',
         overlay: 'linear-gradient(135deg, rgba(12, 24, 42, 0.35), rgba(66, 88, 116, 0.25))',
         badge: '🔊',
+    },
+    {
+        label: 'Custom',
+        shortLabel: 'Custom',
+        value: 'custom',
+        imagePath: '',
+        overlay: 'linear-gradient(135deg, rgba(20, 34, 45, 0.22), rgba(20, 34, 45, 0.16))',
     },
 ];
 const OUTDOOR_SCENES = new Set(['sunrise', 'night', 'ocean-beach', 'lush-forest', 'mountain-range', 'lake', 'rain']);
@@ -766,6 +782,7 @@ function App() {
         aboutMeLink: '',
         booksRead: '',
         readingGoal: '',
+        customSceneImageData: '',
     });
     const [recommendationSourceBookIndex, setRecommendationSourceBookIndex] = useState(0);
     const selectedRecommendationItemRef = useRef(null);
@@ -776,6 +793,7 @@ function App() {
     const [isRecentStatusListOpen, setIsRecentStatusListOpen] = useState(false);
     const [scenePreview, setScenePreview] = useState('ocean-beach');
     const [isScenePickerOpen, setIsScenePickerOpen] = useState(false);
+    const customSceneUploadRef = useRef(null);
     const [tbrTransferTargetIndex, setTbrTransferTargetIndex] = useState(0);
     const [currentBookTbrTransferTargetIndex, setCurrentBookTbrTransferTargetIndex] = useState(0);
     const [avatarIconDraft, setAvatarIconDraft] = useState('📚');
@@ -852,6 +870,7 @@ function App() {
     const chatStickToBottomRef = useRef(true);
     const [isForestSoundEnabled, setIsForestSoundEnabled] = useState(false);
     const [isRainSoundEnabled, setIsRainSoundEnabled] = useState(false);
+    const [isFireplaceSoundEnabled, setIsFireplaceSoundEnabled] = useState(false);
     const [isSceneImmersive, setIsSceneImmersive] = useState(false);
     const [isSceneNativeFullscreen, setIsSceneNativeFullscreen] = useState(false);
     const sceneRef = useRef(null);
@@ -864,9 +883,8 @@ function App() {
     const forestAudioContextRef = useRef(null);
     const forestAudioSourceRef = useRef(null);
     const forestAudioBufferRef = useRef(null);
-    const rainAudioContextRef = useRef(null);
-    const rainAudioSourceRef = useRef(null);
-    const rainAudioBufferRef = useRef(null);
+    const rainAudioRef = useRef(null);
+    const fireplaceAudioRef = useRef(null);
     const profileRef = useRef(null);
     const profileFormRef = useRef(profileForm);
     const statusTextRef = useRef(statusText);
@@ -922,6 +940,7 @@ function App() {
                             editingTbrBookIndex: 0,
                             favoriteAuthors: observerProfile.favoriteAuthors.join(', '),
                             backgroundScene: observerProfile.backgroundScene || 'ocean-beach',
+                            customSceneImageData: '',
                             aboutMeBio: '',
                             aboutMeLink: '',
                             booksRead: '',
@@ -1237,6 +1256,7 @@ function App() {
                 tbrBooks: normalizeIncomingTbrBooks(profile.tbrBooks),
                 favoriteAuthors: profile.favoriteAuthors.join(', '),
                 backgroundScene: current.backgroundScene || profile.backgroundScene || 'ocean-beach',
+                customSceneImageData: profile.customSceneImageData || '',
             }));
             setStatusText(profile.status || 'Reading');
             setScenePreview(profile.backgroundScene || 'ocean-beach');
@@ -1619,7 +1639,12 @@ function App() {
             }
             const celebrationDate = new Date();
             const holidayMessage = holidayMessageForDate(celebrationDate);
-            startCelebration(holidayMessage ?? welcomeMessageForDate(name, celebrationDate), Boolean(holidayMessage));
+            const isHolidayCelebration = Boolean(holidayMessage);
+            startCelebration(holidayMessage ?? welcomeMessageForDate(name, celebrationDate), {
+                isLong: isHolidayCelebration,
+                fireworks: isHolidayCelebration,
+                extraConfetti: !isHolidayCelebration,
+            });
             return { joined: true };
         })
             .catch((error) => {
@@ -2097,6 +2122,7 @@ function App() {
         }
         if (shouldSendFullProfile || shouldSendScene) {
             payload.backgroundScene = overrides.backgroundScene ?? currentProfileForm.backgroundScene ?? currentProfile.backgroundScene ?? 'ocean-beach';
+            payload.customSceneImageData = overrides.customSceneImageData ?? currentProfileForm.customSceneImageData ?? currentProfile.customSceneImageData ?? '';
         }
         if (shouldSendFullProfile) {
             payload.favoriteAuthors = favoriteAuthors;
@@ -2168,6 +2194,9 @@ function App() {
             const persistedAvatarImageData = typeof data?.avatarImageData === 'string'
                 ? data.avatarImageData
                 : (draftAvatarImageData ?? currentProfile.avatarImageData ?? '');
+            const persistedCustomSceneImageData = typeof data?.customSceneImageData === 'string'
+                ? data.customSceneImageData
+                : (overrides.customSceneImageData ?? currentProfile.customSceneImageData ?? '');
             setProfile((current) => {
                 const merged = {
                     ...(current ?? {}),
@@ -2182,6 +2211,7 @@ function App() {
                     totalPageCount: savedBook?.totalProgress ?? data?.totalPageCount,
                     progressMode: savedBook?.progressMode ?? data?.progressMode,
                     backgroundScene: savedScene,
+                    customSceneImageData: persistedCustomSceneImageData,
                     avatarImageData: persistedAvatarImageData,
                 };
                 return {
@@ -2207,7 +2237,11 @@ function App() {
                 setScenePreview(savedScene);
             }
             else if (shouldSendScene) {
-                setProfileForm((current) => ({ ...current, backgroundScene: savedScene }));
+                setProfileForm((current) => ({
+                    ...current,
+                    backgroundScene: savedScene,
+                    customSceneImageData: persistedCustomSceneImageData,
+                }));
                 setScenePreview(savedScene);
             }
             else if (shouldSendRecommendations) {
@@ -2493,6 +2527,7 @@ function App() {
                     editingTbrBookIndex: 0,
                     favoriteAuthors: observerProfile.favoriteAuthors.join(', '),
                     backgroundScene: observerProfile.backgroundScene || 'ocean-beach',
+                    customSceneImageData: '',
                     aboutMeBio: '',
                     aboutMeLink: '',
                     booksRead: '',
@@ -2690,7 +2725,10 @@ function App() {
     const editingBookMode = progressModeForFormat(editingBook?.format ?? 'physical');
     const editingProgressPercent = formatProgressPercent(parseDraftProgress(editingBook.currentProgress, editingBookMode), parseDraftProgress(editingBook.totalProgress, editingBookMode));
     const editingTotal = parseDraftProgress(editingBook.totalProgress, editingBookMode);
-    function startCelebration(message = '', isLongCelebration = false) {
+    function startCelebration(message = '', options = {}) {
+        const isLongCelebration = options.isLong ?? false;
+        const showFireworks = options.fireworks ?? true;
+        const extraConfetti = options.extraConfetti ?? false;
         const celebrationDuration = isLongCelebration ? 5000 : 1600;
         celebrationTimersRef.current.forEach((timer) => window.clearTimeout(timer));
         celebrationTimersRef.current = [];
@@ -2706,46 +2744,48 @@ function App() {
         }
         if (window.matchMedia('(prefers-reduced-motion: reduce)').matches)
             return;
-        void import('fireworks-js').then(({ Fireworks }) => {
-            if (version !== celebrationVersionRef.current)
-                return;
-            const layer = document.createElement('div');
-            layer.className = 'celebration-fireworks';
-            layer.setAttribute('aria-hidden', 'true');
-            document.body.appendChild(layer);
-            try {
-                const fireworks = new Fireworks(layer, {
-                    intensity: 30,
-                    traceLength: 4,
-                    traceSpeed: 10,
-                    explosion: 6,
-                    particles: 60,
-                    brightness: { min: 55, max: 85 },
-                    sound: { enabled: false },
-                });
-                const cleanup = () => {
-                    fireworks.stop(true);
+        if (showFireworks) {
+            void import('fireworks-js').then(({ Fireworks }) => {
+                if (version !== celebrationVersionRef.current)
+                    return;
+                const layer = document.createElement('div');
+                layer.className = 'celebration-fireworks';
+                layer.setAttribute('aria-hidden', 'true');
+                document.body.appendChild(layer);
+                try {
+                    const fireworks = new Fireworks(layer, {
+                        intensity: 30,
+                        traceLength: 4,
+                        traceSpeed: 10,
+                        explosion: 6,
+                        particles: 60,
+                        brightness: { min: 55, max: 85 },
+                        sound: { enabled: false },
+                    });
+                    const cleanup = () => {
+                        fireworks.stop(true);
+                        layer.remove();
+                        if (fireworksCleanupRef.current === cleanup)
+                            fireworksCleanupRef.current = null;
+                    };
+                    fireworksCleanupRef.current = cleanup;
+                    fireworks.start();
+                    celebrationTimersRef.current.push(window.setTimeout(cleanup, celebrationDuration));
+                }
+                catch {
                     layer.remove();
-                    if (fireworksCleanupRef.current === cleanup)
-                        fireworksCleanupRef.current = null;
-                };
-                fireworksCleanupRef.current = cleanup;
-                fireworks.start();
-                celebrationTimersRef.current.push(window.setTimeout(cleanup, celebrationDuration));
-            }
-            catch {
-                layer.remove();
-            }
-        }).catch(() => undefined);
+                }
+            }).catch(() => undefined);
+        }
         void import('canvas-confetti').then(({ default: confetti }) => {
             if (version !== celebrationVersionRef.current)
                 return;
             const colors = ['#f4b740', '#e86a5a', '#64bfa9', '#77a9db', '#fff4cd'];
-            const burstDelays = isLongCelebration ? [0, 350, 800, 1250, 1700, 2200, 2750, 3300] : [0, 350];
+            const burstDelays = isLongCelebration ? [0, 350, 800, 1250, 1700, 2200, 2750, 3300] : extraConfetti ? [0, 350, 700] : [0, 350];
             burstDelays.forEach((delay, index) => {
                 const timer = window.setTimeout(() => {
                     void confetti({
-                        particleCount: isLongCelebration ? 70 : 36,
+                        particleCount: isLongCelebration ? 70 : extraConfetti ? 40 : 36,
                         spread: 360,
                         startVelocity: 32,
                         gravity: 0.8,
@@ -2788,7 +2828,7 @@ function App() {
                 ? { ...book, currentProgress: formatProgressInput(total, editingBookMode) }
                 : book),
         }));
-        startCelebration('', true);
+        startCelebration('', { isLong: true });
     };
     const currentBookSlotLabels = BOOK_SLOT_OPTIONS.map((slot) => {
         if (slot.index === BETWEEN_BOOKS_INDEX) {
@@ -2800,7 +2840,12 @@ function App() {
     });
     const selectedScene = profileForm.backgroundScene || scenePreview;
     const selectedSceneOption = SCENE_OPTIONS.find((option) => option.value === selectedScene) ?? SCENE_OPTIONS[0];
+    const customSceneImageData = profile?.customSceneImageData || profileForm.customSceneImageData || '';
     const selectScene = (sceneValue) => {
+        if (sceneValue === 'custom' && (!customSceneImageData || selectedSceneOption.value === 'custom')) {
+            customSceneUploadRef.current?.click();
+            return;
+        }
         setProfileForm((current) => ({ ...current, backgroundScene: sceneValue }));
         setScenePreview(sceneValue);
         setIsScenePickerOpen(false);
@@ -2821,8 +2866,25 @@ function App() {
     };
     const navigateScene = (direction) => {
         const currentIndex = SCENE_OPTIONS.findIndex((option) => option.value === selectedSceneOption.value);
-        const nextIndex = (currentIndex + direction + SCENE_OPTIONS.length) % SCENE_OPTIONS.length;
-        selectScene(SCENE_OPTIONS[nextIndex].value);
+        let nextIndex = currentIndex;
+        for (let step = 0; step < SCENE_OPTIONS.length; step += 1) {
+            nextIndex = (nextIndex + direction + SCENE_OPTIONS.length) % SCENE_OPTIONS.length;
+            const nextOption = SCENE_OPTIONS[nextIndex];
+            if (nextOption.value !== 'custom' || customSceneImageData) {
+                selectScene(nextOption.value);
+                return;
+            }
+        }
+    };
+    const deleteCustomScenePhoto = async () => {
+        if (!profile || profile.isObserver || !customSceneImageData)
+            return;
+        if (sceneSaveTimerRef.current !== null) {
+            window.clearTimeout(sceneSaveTimerRef.current);
+            sceneSaveTimerRef.current = null;
+        }
+        const nextScene = selectedSceneOption.value === 'custom' ? 'ocean-beach' : selectedScene;
+        await persistProfile({ backgroundScene: nextScene, customSceneImageData: '' }, 'scene');
     };
     const handleSceneTouchStart = (event) => {
         sceneLastTouchAtRef.current = Date.now();
@@ -2883,9 +2945,12 @@ function App() {
     };
     const isForestScene = selectedSceneOption.value === 'lush-forest';
     const isRainScene = selectedSceneOption.value === 'rain';
+    const isFireplaceScene = selectedSceneOption.value === 'fireplace';
     const announcementVariant = announcementVariantForScene(selectedSceneOption.value);
     const announcementDateLabel = formatLocalAnnouncementDate();
-    const scenePanelBackgroundImage = `${import.meta.env.BASE_URL}${selectedSceneOption.imagePath}`;
+    const scenePanelBackgroundImage = selectedSceneOption.value === 'custom'
+        ? customSceneImageData
+        : `${import.meta.env.BASE_URL}${selectedSceneOption.imagePath}`;
     const scenePanelOverlay = selectedSceneOption.overlay;
     const sceneWidth = sceneRef.current?.clientWidth ?? 640;
     const sceneHeight = sceneRef.current?.clientHeight ?? 520;
@@ -3855,6 +3920,36 @@ function App() {
             event.target.value = '';
         }
     };
+    const handleCustomSceneUpload = async (event) => {
+        const file = event.target.files?.[0];
+        event.target.value = '';
+        if (!file)
+            return;
+        if (!file.type.startsWith('image/')) {
+            setError('Please choose an image file for your custom scene.');
+            return;
+        }
+        try {
+            const imageData = await resizeImageDataUrl(file, {
+                targetWidth: 1600,
+                targetHeight: 900,
+                outputType: 'image/jpeg',
+                quality: 0.82,
+                padToBounds: false,
+                maxDataUrlLength: MAX_CUSTOM_SCENE_IMAGE_DATA_URL_LENGTH,
+            });
+            const saved = await persistProfile({
+                backgroundScene: 'custom',
+                customSceneImageData: imageData,
+            }, 'scene');
+            if (saved) {
+                setIsScenePickerOpen(false);
+            }
+        }
+        catch (error) {
+            setError(error instanceof Error ? error.message : 'Unable to upload custom scene image.');
+        }
+    };
     const handleBookCoverUpload = async (event, bookIndex) => {
         const file = event.target.files?.[0];
         event.target.value = '';
@@ -4077,39 +4172,15 @@ function App() {
             setError('Unable to start forest sound right now.');
         }
     };
-    const loadRainBuffer = async (context) => {
-        if (rainAudioBufferRef.current) {
-            return rainAudioBufferRef.current;
-        }
-        const response = await fetch(`${import.meta.env.BASE_URL}rain.wav`);
-        if (!response.ok) {
-            throw new Error('Unable to load rain sound.');
-        }
-        const arrayBuffer = await response.arrayBuffer();
-        const decodedBuffer = await context.decodeAudioData(arrayBuffer.slice(0));
-        const trimmedBuffer = trimAudioBufferEdges(decodedBuffer);
-        rainAudioBufferRef.current = trimmedBuffer;
-        return trimmedBuffer;
-    };
     const stopRainSound = () => {
-        const source = rainAudioSourceRef.current;
-        const context = rainAudioContextRef.current;
-        rainAudioSourceRef.current = null;
-        rainAudioContextRef.current = null;
-        if (source) {
-            try {
-                source.stop();
-            }
-            catch {
-                // ignore already-ended sources
-            }
-            source.disconnect();
-        }
-        if (context && context.state !== 'closed') {
-            void context.close().catch(() => undefined);
-        }
+        const audio = rainAudioRef.current;
+        rainAudioRef.current = null;
+        if (!audio)
+            return;
+        audio.pause();
+        audio.currentTime = 0;
     };
-    const toggleRainSound = async () => {
+    const toggleRainSound = () => {
         if (!isRainScene) {
             return;
         }
@@ -4118,35 +4189,50 @@ function App() {
             setIsRainSoundEnabled(false);
             return;
         }
-        try {
-            const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
-            if (!AudioContextCtor) {
-                setError('Your browser does not support the rain sound effect.');
+        const audio = new Audio(`${import.meta.env.BASE_URL}rain.wav`);
+        audio.loop = true;
+        audio.volume = 0.55;
+        rainAudioRef.current = audio;
+        const playback = audio.play();
+        setIsRainSoundEnabled(true);
+        void playback.catch(() => {
+            if (rainAudioRef.current !== audio)
                 return;
-            }
-            const context = new AudioContextCtor();
-            if (context.state === 'suspended') {
-                await context.resume();
-            }
-            const buffer = await loadRainBuffer(context);
-            const source = context.createBufferSource();
-            source.buffer = buffer;
-            source.loop = true;
-            source.loopStart = 0;
-            source.loopEnd = buffer.duration;
-            const gain = context.createGain();
-            gain.gain.value = 0.55;
-            source.connect(gain);
-            gain.connect(context.destination);
-            source.start();
-            rainAudioContextRef.current = context;
-            rainAudioSourceRef.current = source;
-            setIsRainSoundEnabled(true);
-        }
-        catch {
             stopRainSound();
+            setIsRainSoundEnabled(false);
             setError('Unable to start rain sound right now.');
+        });
+    };
+    const stopFireplaceSound = () => {
+        const audio = fireplaceAudioRef.current;
+        fireplaceAudioRef.current = null;
+        if (!audio)
+            return;
+        audio.pause();
+        audio.currentTime = 0;
+    };
+    const toggleFireplaceSound = () => {
+        if (!isFireplaceScene) {
+            return;
         }
+        if (isFireplaceSoundEnabled) {
+            stopFireplaceSound();
+            setIsFireplaceSoundEnabled(false);
+            return;
+        }
+        const audio = new Audio(`${import.meta.env.BASE_URL}fire.mp3`);
+        audio.loop = true;
+        audio.volume = 0.55;
+        fireplaceAudioRef.current = audio;
+        const playback = audio.play();
+        setIsFireplaceSoundEnabled(true);
+        void playback.catch(() => {
+            if (fireplaceAudioRef.current !== audio)
+                return;
+            stopFireplaceSound();
+            setIsFireplaceSoundEnabled(false);
+            setError('Unable to start fireplace sound right now.');
+        });
     };
     useEffect(() => {
         if (!isForestScene && isForestSoundEnabled) {
@@ -4160,30 +4246,51 @@ function App() {
             setIsRainSoundEnabled(false);
         }
     }, [isRainScene, isRainSoundEnabled]);
+    useEffect(() => {
+        if (!isFireplaceScene && isFireplaceSoundEnabled) {
+            stopFireplaceSound();
+            setIsFireplaceSoundEnabled(false);
+        }
+    }, [isFireplaceScene, isFireplaceSoundEnabled]);
     useEffect(() => () => {
         stopForestSound();
         stopRainSound();
+        stopFireplaceSound();
     }, []);
-    return (_jsxs("div", { className: "app-shell", children: [celebrationMessage && _jsx("div", { className: "celebration-message", role: "status", children: celebrationMessage }), _jsxs("header", { children: [_jsx("h1", { children: "Virtual Reading World" }), _jsx("p", { className: "app-tagline", children: "Choose your spot, update your status, and read." }), _jsx("p", { className: "app-byline", children: "Built for readers, by a reader \u00B7 Max" })] }), !profile ? (_jsxs(_Fragment, { children: [_jsxs("main", { className: "card", children: [_jsxs("form", { onSubmit: handleSubmit, children: [_jsx("label", { htmlFor: "username", children: "Enter a reader display name" }), _jsx("input", { id: "username", value: username, onChange: (event) => setUsername(event.target.value), placeholder: "reader123", autoFocus: true }), _jsx("button", { type: "submit", disabled: loading, children: loading ? 'Loading…' : 'Continue' })] }), error && _jsx("div", { className: "error", children: error })] }), _jsxs("div", { className: "login-links", "aria-label": "External links", children: [_jsx("a", { href: "https://www.threads.com/@tothemax2050", target: "_blank", rel: "noreferrer", "aria-label": "Open Threads page", title: "My @Tothemax2050 Threads Page", children: _jsx("img", { className: "login-link-threads-icon", src: `${import.meta.env.BASE_URL}Threads.webp`, alt: "" }) }), _jsx("a", { href: "https://virtualreadingworld.com/max", target: "_blank", rel: "noreferrer", "aria-label": "Open home page", title: "My Reading Is A Lifestyle Homepage", className: "login-link-image-link", children: _jsx("img", { className: "login-link-home-image", src: `${import.meta.env.BASE_URL}homepage.webp`, alt: "" }) })] })] })) : (_jsxs("div", { className: `scene-shell ${isSceneExpanded ? 'scene-shell-immersive' : ''}`, children: [_jsxs("section", { className: `scene-panel ${isSceneExpanded ? 'scene-panel-immersive' : ''}`, ref: sceneRef, onClick: handleSceneClick, onMouseDown: handleSceneMouseDown, onMouseUp: handleSceneMouseUp, onMouseLeave: () => { scenePanStartRef.current = null; }, onTouchStart: handleSceneTouchStart, onTouchEnd: handleSceneTouchEnd, onTouchCancel: () => { scenePanStartRef.current = null; }, children: [_jsx("img", { className: `scene-image ${selectedSceneOption.value === 'sunrise' || selectedSceneOption.value === 'night' ? 'scene-image-left-focus' : selectedSceneOption.value === 'holiday' ? 'scene-image-holiday-focus' : ''}`, src: scenePanelBackgroundImage, alt: "" }), _jsx("div", { className: "scene-overlay", style: { background: scenePanelOverlay } }), _jsxs("div", { className: "scene-panel-navigation", onClick: (event) => event.stopPropagation(), children: [!profile.isObserver && (_jsx("button", { type: "button", className: "scene-navigation-arrow", "aria-label": "Previous scene", title: "Previous scene", onClick: () => navigateScene(-1), disabled: loading, children: "\u2039" })), _jsxs("button", { type: "button", id: "scene-picker-toggle", className: "scene-navigation-current", "aria-expanded": !profile.isObserver && isScenePickerOpen, "aria-controls": "scene-picker-options", disabled: loading, onClick: () => {
+    return (_jsxs("div", { className: "app-shell", children: [celebrationMessage && _jsx("div", { className: "celebration-message", role: "status", children: celebrationMessage }), _jsxs("header", { children: [_jsx("h1", { children: "Virtual Reading World" }), _jsx("p", { className: "app-tagline", children: "Choose your spot, update your status, and read." }), _jsx("p", { className: "app-byline", children: "Built for readers, by a reader \u00B7 Max" })] }), !profile ? (_jsxs(_Fragment, { children: [_jsxs("main", { className: "card", children: [_jsxs("form", { onSubmit: handleSubmit, children: [_jsx("label", { htmlFor: "username", children: "Enter a reader display name" }), _jsx("input", { id: "username", value: username, onChange: (event) => setUsername(event.target.value), placeholder: "reader123", autoFocus: true }), _jsx("button", { type: "submit", disabled: loading, children: loading ? 'Loading…' : 'Continue' })] }), error && _jsx("div", { className: "error", children: error })] }), _jsxs("div", { className: "login-links", "aria-label": "External links", children: [_jsx("a", { href: "https://www.threads.com/@tothemax2050", target: "_blank", rel: "noreferrer", "aria-label": "Open Threads page", title: "My @Tothemax2050 Threads Page", children: _jsx("img", { className: "login-link-threads-icon", src: `${import.meta.env.BASE_URL}Threads.webp`, alt: "" }) }), _jsx("a", { href: "https://virtualreadingworld.com/max", target: "_blank", rel: "noreferrer", "aria-label": "Open home page", title: "My Reading Is A Lifestyle Homepage", className: "login-link-image-link", children: _jsx("img", { className: "login-link-home-image", src: `${import.meta.env.BASE_URL}homepage.webp`, alt: "" }) })] })] })) : (_jsxs("div", { className: `scene-shell ${isSceneExpanded ? 'scene-shell-immersive' : ''}`, children: [_jsxs("section", { className: `scene-panel ${isSceneExpanded ? 'scene-panel-immersive' : ''}`, ref: sceneRef, onClick: handleSceneClick, onMouseDown: handleSceneMouseDown, onMouseUp: handleSceneMouseUp, onMouseLeave: () => { scenePanStartRef.current = null; }, onTouchStart: handleSceneTouchStart, onTouchEnd: handleSceneTouchEnd, onTouchCancel: () => { scenePanStartRef.current = null; }, children: [_jsx("img", { className: `scene-image ${selectedSceneOption.value === 'sunrise' || selectedSceneOption.value === 'night' ? 'scene-image-left-focus' : selectedSceneOption.value === 'holiday' ? 'scene-image-holiday-focus' : ''}`, src: scenePanelBackgroundImage, alt: "" }), _jsx("div", { className: "scene-overlay", style: { background: scenePanelOverlay } }), _jsxs("div", { className: "scene-panel-navigation", onClick: (event) => event.stopPropagation(), children: [_jsx("input", { ref: customSceneUploadRef, className: "bulletin-image-upload-input", type: "file", accept: "image/*", onChange: handleCustomSceneUpload, "aria-label": "Upload custom reading scene photo" }), !profile.isObserver && (_jsx("button", { type: "button", className: "scene-navigation-arrow", "aria-label": "Previous scene", title: "Previous scene", onClick: () => navigateScene(-1), disabled: loading, children: "\u2039" })), _jsxs("button", { type: "button", id: "scene-picker-toggle", className: "scene-navigation-current", "aria-expanded": !profile.isObserver && isScenePickerOpen, "aria-controls": "scene-picker-options", disabled: loading, onClick: () => {
                                             if (!profile.isObserver)
                                                 setIsScenePickerOpen((open) => !open);
-                                        }, children: [_jsx("span", { className: "scene-navigation-eyebrow", children: "Reading scene" }), _jsx("span", { className: "scene-navigation-name", children: selectedSceneOption.label })] }), !profile.isObserver && (_jsx("button", { type: "button", className: "scene-navigation-arrow", "aria-label": "Next scene", title: "Next scene", onClick: () => navigateScene(1), disabled: loading, children: "\u203A" })), !profile.isObserver && isScenePickerOpen && (_jsx("div", { id: "scene-picker-options", className: "scene-picker-options", role: "group", "aria-label": "Choose a reading scene", children: SCENE_OPTIONS.map((option) => (_jsxs("button", { type: "button", className: `scene-picker-option ${selectedSceneOption.value === option.value ? 'scene-picker-option-active' : ''}`, style: { backgroundImage: `linear-gradient(0deg, rgba(10, 22, 32, 0.62), rgba(10, 22, 32, 0.04)), url("${import.meta.env.BASE_URL}${option.imagePath}")` }, "aria-pressed": selectedSceneOption.value === option.value, disabled: loading, onClick: () => selectScene(option.value), children: [_jsx("span", { children: option.shortLabel }), option.badge && _jsx("span", { "aria-hidden": "true", children: option.badge })] }, option.value))) }))] }), _jsx("button", { type: "button", className: "scene-fullscreen-toggle", onClick: (event) => {
+                                        }, children: [_jsx("span", { className: "scene-navigation-eyebrow", children: "Reading scene" }), _jsx("span", { className: "scene-navigation-name", children: selectedSceneOption.label })] }), !profile.isObserver && (_jsx("button", { type: "button", className: "scene-navigation-arrow", "aria-label": "Next scene", title: "Next scene", onClick: () => navigateScene(1), disabled: loading, children: "\u203A" })), !profile.isObserver && isScenePickerOpen && (_jsx("div", { id: "scene-picker-options", className: "scene-picker-options", role: "group", "aria-label": "Choose a reading scene", children: SCENE_OPTIONS.map((option) => (_jsxs("div", { className: "scene-picker-option-wrapper", children: [_jsxs("button", { type: "button", className: `scene-picker-option ${option.value === 'custom' ? 'scene-picker-option-custom' : ''} ${selectedSceneOption.value === option.value ? 'scene-picker-option-active' : ''}`, style: {
+                                                        backgroundImage: option.value === 'custom'
+                                                            ? customSceneImageData
+                                                                ? `linear-gradient(0deg, rgba(10, 22, 32, 0.62), rgba(10, 22, 32, 0.04)), url("${customSceneImageData}")`
+                                                                : 'linear-gradient(135deg, #274653, #668c83)'
+                                                            : `linear-gradient(0deg, rgba(10, 22, 32, 0.62), rgba(10, 22, 32, 0.04)), url("${import.meta.env.BASE_URL}${option.imagePath}")`,
+                                                    }, "aria-pressed": selectedSceneOption.value === option.value, disabled: loading, onClick: () => selectScene(option.value), children: [_jsx("span", { children: option.shortLabel }), option.value === 'custom' && _jsx("span", { children: customSceneImageData ? 'Update photo' : 'Add photo' }), option.badge && _jsx("span", { "aria-hidden": "true", children: option.badge })] }), option.value === 'custom' && customSceneImageData && (_jsx("button", { type: "button", className: "scene-picker-delete-photo", "aria-label": "Delete custom scene photo", title: "Delete custom scene photo", disabled: loading, onClick: () => void deleteCustomScenePhoto(), children: _jsx("span", { "aria-hidden": "true", children: "\uD83D\uDDD1\uFE0F" }) }))] }, option.value))) }))] }), _jsx("button", { type: "button", className: "scene-fullscreen-toggle", onClick: (event) => {
                                     event.preventDefault();
                                     event.stopPropagation();
                                     void toggleSceneFullscreen();
-                                }, "aria-label": isSceneExpanded ? 'Restore page layout' : 'Expand reading scene', title: isSceneExpanded ? 'Restore page layout' : 'Expand reading scene', children: _jsx("span", { className: "scene-fullscreen-toggle-icon", "aria-hidden": "true", children: isSceneExpanded ? '✕' : '⤢' }) }), (isForestScene || isRainScene) && (_jsx("button", { type: "button", className: `scene-sound-toggle ${(isForestScene && isForestSoundEnabled) || (isRainScene && isRainSoundEnabled) ? 'scene-sound-toggle-on' : ''}`, "aria-label": isForestScene
+                                }, "aria-label": isSceneExpanded ? 'Restore page layout' : 'Expand reading scene', title: isSceneExpanded ? 'Restore page layout' : 'Expand reading scene', children: _jsx("span", { className: "scene-fullscreen-toggle-icon", "aria-hidden": "true", children: isSceneExpanded ? '✕' : '⤢' }) }), (isForestScene || isRainScene || isFireplaceScene) && (_jsx("button", { type: "button", className: `scene-sound-toggle ${(isForestScene && isForestSoundEnabled) || (isRainScene && isRainSoundEnabled) || (isFireplaceScene && isFireplaceSoundEnabled) ? 'scene-sound-toggle-on' : ''}`, "aria-label": isForestScene
                                     ? (isForestSoundEnabled ? 'Disable forest sound' : 'Enable forest sound')
-                                    : (isRainSoundEnabled ? 'Disable rain sound' : 'Enable rain sound'), title: isForestScene
+                                    : isRainScene
+                                        ? (isRainSoundEnabled ? 'Disable rain sound' : 'Enable rain sound')
+                                        : (isFireplaceSoundEnabled ? 'Disable fireplace sound' : 'Enable fireplace sound'), title: isForestScene
                                     ? (isForestSoundEnabled ? 'Disable forest sound' : 'Enable forest sound')
-                                    : (isRainSoundEnabled ? 'Disable rain sound' : 'Enable rain sound'), onClick: (event) => {
+                                    : isRainScene
+                                        ? (isRainSoundEnabled ? 'Disable rain sound' : 'Enable rain sound')
+                                        : (isFireplaceSoundEnabled ? 'Disable fireplace sound' : 'Enable fireplace sound'), onClick: (event) => {
                                     event.preventDefault();
                                     event.stopPropagation();
                                     if (isForestScene) {
                                         void toggleForestSound();
                                         return;
                                     }
-                                    void toggleRainSound();
-                                }, children: _jsx("span", { className: "scene-sound-toggle-icon", "aria-hidden": "true", children: (isForestScene && isForestSoundEnabled) || (isRainScene && isRainSoundEnabled) ? '🔊' : '🔈' }) })), announcementMessage && (_jsxs("div", { className: `announcement-overlay announcement-overlay-${announcementVariant}`, children: [_jsxs("div", { className: "announcement-title", children: ["Announcements [", announcementDateLabel, "]"] }), _jsx("div", { className: "announcement-message", children: announcementMessage })] })), unreadBulletinPostKeys.size > 0 && (_jsxs("button", { type: "button", className: "bulletin-notification", onClick: openBulletinFromScene, "aria-label": "View new Daily Bulletin posts", children: [_jsx("span", { "aria-hidden": "true", children: "\uD83D\uDD14" }), _jsx("span", { children: "Daily Bulletin" })] })), !profile.isObserver && (_jsxs("div", { className: `avatar-wrapper current-reader ${avatarPosition.x > sceneWidth - 220 ? 'avatar-name-left' : ''}`, style: {
+                                    if (isRainScene) {
+                                        void toggleRainSound();
+                                        return;
+                                    }
+                                    void toggleFireplaceSound();
+                                }, children: _jsx("span", { className: "scene-sound-toggle-icon", "aria-hidden": "true", children: (isForestScene && isForestSoundEnabled) || (isRainScene && isRainSoundEnabled) || (isFireplaceScene && isFireplaceSoundEnabled) ? '🔊' : '🔈' }) })), announcementMessage && (_jsxs("div", { className: `announcement-overlay announcement-overlay-${announcementVariant}`, children: [_jsxs("div", { className: "announcement-title", children: ["Announcements [", announcementDateLabel, "]"] }), _jsx("div", { className: "announcement-message", children: announcementMessage })] })), unreadBulletinPostKeys.size > 0 && (_jsxs("button", { type: "button", className: "bulletin-notification", onClick: openBulletinFromScene, "aria-label": "View new Daily Bulletin posts", children: [_jsx("span", { "aria-hidden": "true", children: "\uD83D\uDD14" }), _jsx("span", { children: "Daily Bulletin" })] })), !profile.isObserver && (_jsxs("div", { className: `avatar-wrapper current-reader ${avatarPosition.x > sceneWidth - 220 ? 'avatar-name-left' : ''}`, style: {
                                     left: `${avatarWrapperLeft(avatarPosition.x, sceneWidth)}px`,
                                     top: `${avatarPosition.y}px`,
                                 }, onMouseEnter: () => handleAvatarMouseEnter(profile.username), onMouseLeave: () => handleAvatarMouseLeave(profile.username), onClick: (event) => handleAvatarClick(event, profile.username), children: [_jsxs("div", { className: "avatar-anchor", children: [_jsxs("div", { className: "avatar-mail-anchor", children: [_jsxs("div", { className: `avatar ${profile.isGhost ? 'avatar-ghost' : ''}`, children: [renderAvatarContent(profile, profile.isObserver ? '👀' : '📚'), renderReadingTimeBadge(profile), isReaderBetweenBooks(profile) ? (_jsx("span", { className: "book-format-badge", role: "img", "aria-label": "Between books", title: "Between books", children: "\u23F8" })) : !profile.isGhost && (_jsx("span", { className: "book-format-badge", role: "img", "aria-label": "format", children: formatBadgeEmoji(profile.books?.[profile.currentBookIndex]?.format ?? 'physical') })), chatPings.length > 0 && (_jsxs("button", { type: "button", className: "chat-bell-badge", title: `Chat request from ${chatPings.map((ping) => ping.fromUsername).join(', ')}`, "aria-label": `Open live chat: request from ${chatPings.map((ping) => ping.fromUsername).join(', ')}`, onClick: (event) => {

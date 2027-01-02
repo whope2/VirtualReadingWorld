@@ -12,6 +12,7 @@ const { ensureSchema, getProfile, getProfileReadOnly, createProfile, updateProfi
 export const app = express();
 const port = Number(process.env.PORT || 4000);
 const OBSERVER_INACTIVITY_MS = 45_000;
+const CUSTOM_SCENE_IMAGE_DATA_MAX_LENGTH = 1_500_000;
 const observerActivity = new Map<string, number>();
 const announcementFilePath = process.env.ANNOUNCEMENT_FILE
   ? path.resolve(process.cwd(), process.env.ANNOUNCEMENT_FILE)
@@ -578,7 +579,7 @@ app.put('/api/profile/:username', async (req, res) => {
     return res.status(400).json({ error: 'username is required' });
   }
 
-  const { books, recommendations, tbrBooks, currentBookIndex, currentBook, currentAuthor, currentPage, totalPageCount, progressMode, favoriteAuthors, status, aboutMeBio, aboutMeLink, booksRead, readingGoal, positionX, positionY, avatarIcon, avatarImageData, backgroundScene, isActive, loginTimeUtc } = req.body ?? {};
+  const { books, recommendations, tbrBooks, currentBookIndex, currentBook, currentAuthor, currentPage, totalPageCount, progressMode, favoriteAuthors, status, aboutMeBio, aboutMeLink, booksRead, readingGoal, positionX, positionY, avatarIcon, avatarImageData, backgroundScene, customSceneImageData, isActive, loginTimeUtc } = req.body ?? {};
 
   for (const value of [booksRead, readingGoal]) {
     if (value !== undefined && value !== null && (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0)) {
@@ -590,6 +591,13 @@ app.put('/api/profile/:username', async (req, res) => {
     let profile = await getProfile(username);
     if (!profile) {
       return res.status(404).json({ error: 'Reader profile not found. Sign in again to create a new profile.' });
+    }
+
+    if (customSceneImageData !== undefined && customSceneImageData !== null
+      && (typeof customSceneImageData !== 'string'
+        || customSceneImageData.length > CUSTOM_SCENE_IMAGE_DATA_MAX_LENGTH
+        || (customSceneImageData !== '' && !customSceneImageData.startsWith('data:image/jpeg;base64,')))) {
+      return res.status(400).json({ error: 'Custom scene image must be a JPEG data URL within the size limit.' });
     }
 
     // Any client update from a ghost reader means they are back.
@@ -616,8 +624,9 @@ app.put('/api/profile/:username', async (req, res) => {
     const parsedPositionY = positionY !== undefined ? Number(positionY) : profile.positionY;
     const parsedAvatarIcon = typeof avatarIcon === 'string' && avatarIcon.trim() ? avatarIcon : profile.avatarIcon;
     const parsedAvatarImageData = typeof avatarImageData === 'string' ? avatarImageData : profile.avatarImageData || '';
+    const parsedCustomSceneImageData = typeof customSceneImageData === 'string' ? customSceneImageData : profile.customSceneImageData || '';
     const parsedBackgroundScene = typeof backgroundScene === 'string' && backgroundScene.trim()
-      ? (['sunrise', 'night', 'ocean-beach', 'lush-forest', 'mountain-range', 'lake', 'library', 'rain', 'holiday', 'cafe'].includes(backgroundScene) ? backgroundScene : profile.backgroundScene)
+      ? (['sunrise', 'night', 'ocean-beach', 'lush-forest', 'mountain-range', 'lake', 'library', 'rain', 'holiday', 'cafe', 'fireplace', 'custom'].includes(backgroundScene) ? backgroundScene : profile.backgroundScene)
       : profile.backgroundScene;
     const parsedProgressMode = progressMode === 'audio' || progressMode === 'pages'
       ? progressMode
@@ -705,6 +714,7 @@ app.put('/api/profile/:username', async (req, res) => {
       avatarIcon: parsedAvatarIcon,
       avatarImageData: parsedAvatarImageData,
       backgroundScene: parsedBackgroundScene,
+      customSceneImageData: parsedCustomSceneImageData,
       isActive: parsedIsActive,
       loginTimeUtc: finalLoginTimeUtc,
       isGhost: profile.isGhost,

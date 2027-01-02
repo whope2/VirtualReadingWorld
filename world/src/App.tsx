@@ -26,6 +26,7 @@ type Profile = {
   avatarIcon: string;
   avatarImageData?: string;
   backgroundScene?: string;
+  customSceneImageData?: string;
   isActive: boolean;
   loginTimeUtc?: number;
   isObserver?: boolean;
@@ -45,6 +46,7 @@ const POSITION_SCALE = 10000;
 const BETWEEN_BOOKS_INDEX = 4;
 const BOOK_SLOT_COUNT = 4;
 const MAX_FORUM_IMAGE_DATA_URL_LENGTH = 1_500_000;
+const MAX_CUSTOM_SCENE_IMAGE_DATA_URL_LENGTH = 1_500_000;
 const BETWEEN_BOOKS_TITLE = 'Between books';
 const BULLETIN_CHAT_CONTEXT_PREFIX = '[Bulletin reply] ';
 const STATUS_CHAT_CONTEXT_PREFIX = '[Status reply] ';
@@ -114,6 +116,14 @@ const SCENE_OPTIONS: SceneOption[] = [
     overlay: 'linear-gradient(135deg, rgba(64, 42, 24, 0.26), rgba(132, 98, 62, 0.22))',
   },
   {
+    label: 'Fireplace',
+    shortLabel: 'Fireplace',
+    value: 'fireplace',
+    imagePath: 'fireplace.jpeg',
+    overlay: 'linear-gradient(135deg, rgba(40, 16, 8, 0.16), rgba(116, 48, 16, 0.12))',
+    badge: '🔊',
+  },
+  {
     label: 'Café',
     shortLabel: 'Café',
     value: 'cafe',
@@ -127,6 +137,13 @@ const SCENE_OPTIONS: SceneOption[] = [
     imagePath: 'rain.jpg',
     overlay: 'linear-gradient(135deg, rgba(12, 24, 42, 0.35), rgba(66, 88, 116, 0.25))',
     badge: '🔊',
+  },
+  {
+    label: 'Custom',
+    shortLabel: 'Custom',
+    value: 'custom',
+    imagePath: '',
+    overlay: 'linear-gradient(135deg, rgba(20, 34, 45, 0.22), rgba(20, 34, 45, 0.16))',
   },
 ];
 type ProgressMode = 'pages' | 'audio';
@@ -1046,6 +1063,7 @@ function App() {
     aboutMeLink: '',
     booksRead: '',
     readingGoal: '',
+    customSceneImageData: '',
   });
   const [recommendationSourceBookIndex, setRecommendationSourceBookIndex] = useState(0);
   const selectedRecommendationItemRef = useRef<HTMLLIElement | null>(null);
@@ -1056,6 +1074,7 @@ function App() {
   const [isRecentStatusListOpen, setIsRecentStatusListOpen] = useState(false);
   const [scenePreview, setScenePreview] = useState('ocean-beach');
   const [isScenePickerOpen, setIsScenePickerOpen] = useState(false);
+  const customSceneUploadRef = useRef<HTMLInputElement>(null);
   const [tbrTransferTargetIndex, setTbrTransferTargetIndex] = useState(0);
   const [currentBookTbrTransferTargetIndex, setCurrentBookTbrTransferTargetIndex] = useState(0);
   const [avatarIconDraft, setAvatarIconDraft] = useState('📚');
@@ -1132,6 +1151,7 @@ function App() {
   const chatStickToBottomRef = useRef(true);
   const [isForestSoundEnabled, setIsForestSoundEnabled] = useState(false);
   const [isRainSoundEnabled, setIsRainSoundEnabled] = useState(false);
+  const [isFireplaceSoundEnabled, setIsFireplaceSoundEnabled] = useState(false);
   const [isSceneImmersive, setIsSceneImmersive] = useState(false);
   const [isSceneNativeFullscreen, setIsSceneNativeFullscreen] = useState(false);
   const sceneRef = useRef<HTMLDivElement>(null);
@@ -1144,9 +1164,8 @@ function App() {
   const forestAudioContextRef = useRef<AudioContext | null>(null);
   const forestAudioSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const forestAudioBufferRef = useRef<AudioBuffer | null>(null);
-  const rainAudioContextRef = useRef<AudioContext | null>(null);
-  const rainAudioSourceRef = useRef<AudioBufferSourceNode | null>(null);
-  const rainAudioBufferRef = useRef<AudioBuffer | null>(null);
+  const rainAudioRef = useRef<HTMLAudioElement | null>(null);
+  const fireplaceAudioRef = useRef<HTMLAudioElement | null>(null);
   const profileRef = useRef<Profile | null>(null);
   const profileFormRef = useRef(profileForm);
   const statusTextRef = useRef(statusText);
@@ -1207,6 +1226,7 @@ function App() {
               editingTbrBookIndex: 0,
               favoriteAuthors: observerProfile.favoriteAuthors.join(', '),
               backgroundScene: observerProfile.backgroundScene || 'ocean-beach',
+                customSceneImageData: '',
               aboutMeBio: '',
               aboutMeLink: '',
               booksRead: '',
@@ -1555,6 +1575,7 @@ function App() {
         tbrBooks: normalizeIncomingTbrBooks(profile.tbrBooks),
         favoriteAuthors: profile.favoriteAuthors.join(', '),
         backgroundScene: current.backgroundScene || profile.backgroundScene || 'ocean-beach',
+        customSceneImageData: profile.customSceneImageData || '',
       }));
       setStatusText(profile.status || 'Reading');
       setScenePreview(profile.backgroundScene || 'ocean-beach');
@@ -1991,7 +2012,12 @@ function App() {
         }
         const celebrationDate = new Date();
         const holidayMessage = holidayMessageForDate(celebrationDate);
-        startCelebration(holidayMessage ?? welcomeMessageForDate(name, celebrationDate), Boolean(holidayMessage));
+        const isHolidayCelebration = Boolean(holidayMessage);
+        startCelebration(holidayMessage ?? welcomeMessageForDate(name, celebrationDate), {
+          isLong: isHolidayCelebration,
+          fireworks: isHolidayCelebration,
+          extraConfetti: !isHolidayCelebration,
+        });
         return { joined: true };
       })
       .catch((error) => {
@@ -2507,6 +2533,7 @@ function App() {
 
     if (shouldSendFullProfile || shouldSendScene) {
       payload.backgroundScene = overrides.backgroundScene ?? currentProfileForm.backgroundScene ?? currentProfile.backgroundScene ?? 'ocean-beach';
+      payload.customSceneImageData = overrides.customSceneImageData ?? currentProfileForm.customSceneImageData ?? currentProfile.customSceneImageData ?? '';
     }
 
     if (shouldSendFullProfile) {
@@ -2589,6 +2616,9 @@ function App() {
       const persistedAvatarImageData = typeof data?.avatarImageData === 'string'
         ? data.avatarImageData
         : (draftAvatarImageData ?? currentProfile.avatarImageData ?? '');
+      const persistedCustomSceneImageData = typeof data?.customSceneImageData === 'string'
+        ? data.customSceneImageData
+        : (overrides.customSceneImageData ?? currentProfile.customSceneImageData ?? '');
       setProfile((current) => {
         const merged = {
           ...(current ?? {}),
@@ -2603,6 +2633,7 @@ function App() {
           totalPageCount: savedBook?.totalProgress ?? data?.totalPageCount,
           progressMode: savedBook?.progressMode ?? data?.progressMode,
           backgroundScene: savedScene,
+          customSceneImageData: persistedCustomSceneImageData,
           avatarImageData: persistedAvatarImageData,
         };
         return {
@@ -2627,7 +2658,11 @@ function App() {
         }));
         setScenePreview(savedScene);
       } else if (shouldSendScene) {
-        setProfileForm((current) => ({ ...current, backgroundScene: savedScene }));
+        setProfileForm((current) => ({
+          ...current,
+          backgroundScene: savedScene,
+          customSceneImageData: persistedCustomSceneImageData,
+        }));
         setScenePreview(savedScene);
       } else if (shouldSendRecommendations) {
         setProfileForm((current) => ({
@@ -2919,6 +2954,7 @@ function App() {
           editingTbrBookIndex: 0,
           favoriteAuthors: observerProfile.favoriteAuthors.join(', '),
           backgroundScene: observerProfile.backgroundScene || 'ocean-beach',
+          customSceneImageData: '',
           aboutMeBio: '',
           aboutMeLink: '',
           booksRead: '',
@@ -3126,7 +3162,13 @@ function App() {
     parseDraftProgress(editingBook.totalProgress, editingBookMode),
   );
   const editingTotal = parseDraftProgress(editingBook.totalProgress, editingBookMode);
-  function startCelebration(message = '', isLongCelebration = false) {
+  function startCelebration(
+    message = '',
+    options: { isLong?: boolean; fireworks?: boolean; extraConfetti?: boolean } = {},
+  ) {
+    const isLongCelebration = options.isLong ?? false;
+    const showFireworks = options.fireworks ?? true;
+    const extraConfetti = options.extraConfetti ?? false;
     const celebrationDuration = isLongCelebration ? 5000 : 1600;
     celebrationTimersRef.current.forEach((timer) => window.clearTimeout(timer));
     celebrationTimersRef.current = [];
@@ -3140,42 +3182,44 @@ function App() {
       }, celebrationDuration));
     }
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    void import('fireworks-js').then(({ Fireworks }) => {
-      if (version !== celebrationVersionRef.current) return;
-      const layer = document.createElement('div');
-      layer.className = 'celebration-fireworks';
-      layer.setAttribute('aria-hidden', 'true');
-      document.body.appendChild(layer);
-      try {
-        const fireworks = new Fireworks(layer, {
-          intensity: 30,
-          traceLength: 4,
-          traceSpeed: 10,
-          explosion: 6,
-          particles: 60,
-          brightness: { min: 55, max: 85 },
-          sound: { enabled: false },
-        });
-        const cleanup = () => {
-          fireworks.stop(true);
+    if (showFireworks) {
+      void import('fireworks-js').then(({ Fireworks }) => {
+        if (version !== celebrationVersionRef.current) return;
+        const layer = document.createElement('div');
+        layer.className = 'celebration-fireworks';
+        layer.setAttribute('aria-hidden', 'true');
+        document.body.appendChild(layer);
+        try {
+          const fireworks = new Fireworks(layer, {
+            intensity: 30,
+            traceLength: 4,
+            traceSpeed: 10,
+            explosion: 6,
+            particles: 60,
+            brightness: { min: 55, max: 85 },
+            sound: { enabled: false },
+          });
+          const cleanup = () => {
+            fireworks.stop(true);
+            layer.remove();
+            if (fireworksCleanupRef.current === cleanup) fireworksCleanupRef.current = null;
+          };
+          fireworksCleanupRef.current = cleanup;
+          fireworks.start();
+          celebrationTimersRef.current.push(window.setTimeout(cleanup, celebrationDuration));
+        } catch {
           layer.remove();
-          if (fireworksCleanupRef.current === cleanup) fireworksCleanupRef.current = null;
-        };
-        fireworksCleanupRef.current = cleanup;
-        fireworks.start();
-        celebrationTimersRef.current.push(window.setTimeout(cleanup, celebrationDuration));
-      } catch {
-        layer.remove();
-      }
-    }).catch(() => undefined);
+        }
+      }).catch(() => undefined);
+    }
     void import('canvas-confetti').then(({ default: confetti }) => {
       if (version !== celebrationVersionRef.current) return;
       const colors = ['#f4b740', '#e86a5a', '#64bfa9', '#77a9db', '#fff4cd'];
-      const burstDelays = isLongCelebration ? [0, 350, 800, 1250, 1700, 2200, 2750, 3300] : [0, 350];
+      const burstDelays = isLongCelebration ? [0, 350, 800, 1250, 1700, 2200, 2750, 3300] : extraConfetti ? [0, 350, 700] : [0, 350];
       burstDelays.forEach((delay, index) => {
         const timer = window.setTimeout(() => {
           void confetti({
-            particleCount: isLongCelebration ? 70 : 36,
+            particleCount: isLongCelebration ? 70 : extraConfetti ? 40 : 36,
             spread: 360,
             startVelocity: 32,
             gravity: 0.8,
@@ -3217,7 +3261,7 @@ function App() {
         ? { ...book, currentProgress: formatProgressInput(total, editingBookMode) }
         : book),
     }));
-    startCelebration('', true);
+    startCelebration('', { isLong: true });
   };
   const currentBookSlotLabels = BOOK_SLOT_OPTIONS.map((slot) => {
     if (slot.index === BETWEEN_BOOKS_INDEX) {
@@ -3230,7 +3274,12 @@ function App() {
 
   const selectedScene = profileForm.backgroundScene || scenePreview;
   const selectedSceneOption = SCENE_OPTIONS.find((option) => option.value === selectedScene) ?? SCENE_OPTIONS[0];
+  const customSceneImageData = profile?.customSceneImageData || profileForm.customSceneImageData || '';
   const selectScene = (sceneValue: string) => {
+    if (sceneValue === 'custom' && (!customSceneImageData || selectedSceneOption.value === 'custom')) {
+      customSceneUploadRef.current?.click();
+      return;
+    }
     setProfileForm((current) => ({ ...current, backgroundScene: sceneValue }));
     setScenePreview(sceneValue);
     setIsScenePickerOpen(false);
@@ -3251,8 +3300,24 @@ function App() {
   };
   const navigateScene = (direction: number) => {
     const currentIndex = SCENE_OPTIONS.findIndex((option) => option.value === selectedSceneOption.value);
-    const nextIndex = (currentIndex + direction + SCENE_OPTIONS.length) % SCENE_OPTIONS.length;
-    selectScene(SCENE_OPTIONS[nextIndex].value);
+    let nextIndex = currentIndex;
+    for (let step = 0; step < SCENE_OPTIONS.length; step += 1) {
+      nextIndex = (nextIndex + direction + SCENE_OPTIONS.length) % SCENE_OPTIONS.length;
+      const nextOption = SCENE_OPTIONS[nextIndex];
+      if (nextOption.value !== 'custom' || customSceneImageData) {
+        selectScene(nextOption.value);
+        return;
+      }
+    }
+  };
+  const deleteCustomScenePhoto = async () => {
+    if (!profile || profile.isObserver || !customSceneImageData) return;
+    if (sceneSaveTimerRef.current !== null) {
+      window.clearTimeout(sceneSaveTimerRef.current);
+      sceneSaveTimerRef.current = null;
+    }
+    const nextScene = selectedSceneOption.value === 'custom' ? 'ocean-beach' : selectedScene;
+    await persistProfile({ backgroundScene: nextScene, customSceneImageData: '' }, 'scene');
   };
   const handleSceneTouchStart = (event: React.TouchEvent<HTMLElement>) => {
     sceneLastTouchAtRef.current = Date.now();
@@ -3309,9 +3374,12 @@ function App() {
   };
   const isForestScene = selectedSceneOption.value === 'lush-forest';
   const isRainScene = selectedSceneOption.value === 'rain';
+  const isFireplaceScene = selectedSceneOption.value === 'fireplace';
   const announcementVariant = announcementVariantForScene(selectedSceneOption.value);
   const announcementDateLabel = formatLocalAnnouncementDate();
-  const scenePanelBackgroundImage = `${import.meta.env.BASE_URL}${selectedSceneOption.imagePath}`;
+  const scenePanelBackgroundImage = selectedSceneOption.value === 'custom'
+    ? customSceneImageData
+    : `${import.meta.env.BASE_URL}${selectedSceneOption.imagePath}`;
   const scenePanelOverlay = selectedSceneOption.overlay;
   const sceneWidth = sceneRef.current?.clientWidth ?? 640;
   const sceneHeight = sceneRef.current?.clientHeight ?? 520;
@@ -4582,6 +4650,36 @@ function App() {
     }
   };
 
+  const handleCustomSceneUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setError('Please choose an image file for your custom scene.');
+      return;
+    }
+
+    try {
+      const imageData = await resizeImageDataUrl(file, {
+        targetWidth: 1600,
+        targetHeight: 900,
+        outputType: 'image/jpeg',
+        quality: 0.82,
+        padToBounds: false,
+        maxDataUrlLength: MAX_CUSTOM_SCENE_IMAGE_DATA_URL_LENGTH,
+      });
+      const saved = await persistProfile({
+        backgroundScene: 'custom',
+        customSceneImageData: imageData,
+      }, 'scene');
+      if (saved) {
+        setIsScenePickerOpen(false);
+      }
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Unable to upload custom scene image.');
+    }
+  };
+
   const handleBookCoverUpload = async (event: React.ChangeEvent<HTMLInputElement>, bookIndex: number) => {
     const file = event.target.files?.[0];
     event.target.value = '';
@@ -4826,45 +4924,15 @@ function App() {
     }
   };
 
-  const loadRainBuffer = async (context: AudioContext): Promise<AudioBuffer> => {
-    if (rainAudioBufferRef.current) {
-      return rainAudioBufferRef.current;
-    }
-
-    const response = await fetch(`${import.meta.env.BASE_URL}rain.wav`);
-    if (!response.ok) {
-      throw new Error('Unable to load rain sound.');
-    }
-
-    const arrayBuffer = await response.arrayBuffer();
-    const decodedBuffer = await context.decodeAudioData(arrayBuffer.slice(0));
-    const trimmedBuffer = trimAudioBufferEdges(decodedBuffer);
-    rainAudioBufferRef.current = trimmedBuffer;
-    return trimmedBuffer;
-  };
-
   const stopRainSound = () => {
-    const source = rainAudioSourceRef.current;
-    const context = rainAudioContextRef.current;
-
-    rainAudioSourceRef.current = null;
-    rainAudioContextRef.current = null;
-
-    if (source) {
-      try {
-        source.stop();
-      } catch {
-        // ignore already-ended sources
-      }
-      source.disconnect();
-    }
-
-    if (context && context.state !== 'closed') {
-      void context.close().catch(() => undefined);
-    }
+    const audio = rainAudioRef.current;
+    rainAudioRef.current = null;
+    if (!audio) return;
+    audio.pause();
+    audio.currentTime = 0;
   };
 
-  const toggleRainSound = async () => {
+  const toggleRainSound = () => {
     if (!isRainScene) {
       return;
     }
@@ -4875,39 +4943,51 @@ function App() {
       return;
     }
 
-    try {
-      const AudioContextCtor = window.AudioContext || (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioContextCtor) {
-        setError('Your browser does not support the rain sound effect.');
-        return;
-      }
-
-      const context = new AudioContextCtor();
-      if (context.state === 'suspended') {
-        await context.resume();
-      }
-
-      const buffer = await loadRainBuffer(context);
-      const source = context.createBufferSource();
-      source.buffer = buffer;
-      source.loop = true;
-      source.loopStart = 0;
-      source.loopEnd = buffer.duration;
-
-      const gain = context.createGain();
-      gain.gain.value = 0.55;
-
-      source.connect(gain);
-      gain.connect(context.destination);
-      source.start();
-
-      rainAudioContextRef.current = context;
-      rainAudioSourceRef.current = source;
-      setIsRainSoundEnabled(true);
-    } catch {
+    const audio = new Audio(`${import.meta.env.BASE_URL}rain.wav`);
+    audio.loop = true;
+    audio.volume = 0.55;
+    rainAudioRef.current = audio;
+    const playback = audio.play();
+    setIsRainSoundEnabled(true);
+    void playback.catch(() => {
+      if (rainAudioRef.current !== audio) return;
       stopRainSound();
+      setIsRainSoundEnabled(false);
       setError('Unable to start rain sound right now.');
+    });
+  };
+
+  const stopFireplaceSound = () => {
+    const audio = fireplaceAudioRef.current;
+    fireplaceAudioRef.current = null;
+    if (!audio) return;
+    audio.pause();
+    audio.currentTime = 0;
+  };
+
+  const toggleFireplaceSound = () => {
+    if (!isFireplaceScene) {
+      return;
     }
+
+    if (isFireplaceSoundEnabled) {
+      stopFireplaceSound();
+      setIsFireplaceSoundEnabled(false);
+      return;
+    }
+
+    const audio = new Audio(`${import.meta.env.BASE_URL}fire.mp3`);
+    audio.loop = true;
+    audio.volume = 0.55;
+    fireplaceAudioRef.current = audio;
+    const playback = audio.play();
+    setIsFireplaceSoundEnabled(true);
+    void playback.catch(() => {
+      if (fireplaceAudioRef.current !== audio) return;
+      stopFireplaceSound();
+      setIsFireplaceSoundEnabled(false);
+      setError('Unable to start fireplace sound right now.');
+    });
   };
 
   useEffect(() => {
@@ -4924,9 +5004,17 @@ function App() {
     }
   }, [isRainScene, isRainSoundEnabled]);
 
+  useEffect(() => {
+    if (!isFireplaceScene && isFireplaceSoundEnabled) {
+      stopFireplaceSound();
+      setIsFireplaceSoundEnabled(false);
+    }
+  }, [isFireplaceScene, isFireplaceSoundEnabled]);
+
   useEffect(() => () => {
     stopForestSound();
     stopRainSound();
+    stopFireplaceSound();
   }, []);
 
   return (
@@ -4998,6 +5086,14 @@ function App() {
             />
             <div className="scene-overlay" style={{ background: scenePanelOverlay }} />
             <div className="scene-panel-navigation" onClick={(event) => event.stopPropagation()}>
+              <input
+                ref={customSceneUploadRef}
+                className="bulletin-image-upload-input"
+                type="file"
+                accept="image/*"
+                onChange={handleCustomSceneUpload}
+                aria-label="Upload custom reading scene photo"
+              />
               {!profile.isObserver && (
                 <button type="button" className="scene-navigation-arrow" aria-label="Previous scene" title="Previous scene" onClick={() => navigateScene(-1)} disabled={loading}>‹</button>
               )}
@@ -5021,18 +5117,38 @@ function App() {
               {!profile.isObserver && isScenePickerOpen && (
                 <div id="scene-picker-options" className="scene-picker-options" role="group" aria-label="Choose a reading scene">
                   {SCENE_OPTIONS.map((option) => (
-                    <button
-                      key={option.value}
-                      type="button"
-                      className={`scene-picker-option ${selectedSceneOption.value === option.value ? 'scene-picker-option-active' : ''}`}
-                      style={{ backgroundImage: `linear-gradient(0deg, rgba(10, 22, 32, 0.62), rgba(10, 22, 32, 0.04)), url("${import.meta.env.BASE_URL}${option.imagePath}")` }}
-                      aria-pressed={selectedSceneOption.value === option.value}
-                      disabled={loading}
-                      onClick={() => selectScene(option.value)}
-                    >
-                      <span>{option.shortLabel}</span>
-                      {option.badge && <span aria-hidden="true">{option.badge}</span>}
-                    </button>
+                    <div className="scene-picker-option-wrapper" key={option.value}>
+                      <button
+                        type="button"
+                        className={`scene-picker-option ${option.value === 'custom' ? 'scene-picker-option-custom' : ''} ${selectedSceneOption.value === option.value ? 'scene-picker-option-active' : ''}`}
+                        style={{
+                          backgroundImage: option.value === 'custom'
+                            ? customSceneImageData
+                              ? `linear-gradient(0deg, rgba(10, 22, 32, 0.62), rgba(10, 22, 32, 0.04)), url("${customSceneImageData}")`
+                              : 'linear-gradient(135deg, #274653, #668c83)'
+                            : `linear-gradient(0deg, rgba(10, 22, 32, 0.62), rgba(10, 22, 32, 0.04)), url("${import.meta.env.BASE_URL}${option.imagePath}")`,
+                        }}
+                        aria-pressed={selectedSceneOption.value === option.value}
+                        disabled={loading}
+                        onClick={() => selectScene(option.value)}
+                      >
+                        <span>{option.shortLabel}</span>
+                        {option.value === 'custom' && <span>{customSceneImageData ? 'Update photo' : 'Add photo'}</span>}
+                        {option.badge && <span aria-hidden="true">{option.badge}</span>}
+                      </button>
+                      {option.value === 'custom' && customSceneImageData && (
+                        <button
+                          type="button"
+                          className="scene-picker-delete-photo"
+                          aria-label="Delete custom scene photo"
+                          title="Delete custom scene photo"
+                          disabled={loading}
+                          onClick={() => void deleteCustomScenePhoto()}
+                        >
+                          <span aria-hidden="true">🗑️</span>
+                        </button>
+                      )}
+                    </div>
                   ))}
                 </div>
               )}
@@ -5050,16 +5166,20 @@ function App() {
             >
               <span className="scene-fullscreen-toggle-icon" aria-hidden="true">{isSceneExpanded ? '✕' : '⤢'}</span>
             </button>
-            {(isForestScene || isRainScene) && (
+            {(isForestScene || isRainScene || isFireplaceScene) && (
               <button
                 type="button"
-                className={`scene-sound-toggle ${(isForestScene && isForestSoundEnabled) || (isRainScene && isRainSoundEnabled) ? 'scene-sound-toggle-on' : ''}`}
+                className={`scene-sound-toggle ${(isForestScene && isForestSoundEnabled) || (isRainScene && isRainSoundEnabled) || (isFireplaceScene && isFireplaceSoundEnabled) ? 'scene-sound-toggle-on' : ''}`}
                 aria-label={isForestScene
                   ? (isForestSoundEnabled ? 'Disable forest sound' : 'Enable forest sound')
-                  : (isRainSoundEnabled ? 'Disable rain sound' : 'Enable rain sound')}
+                  : isRainScene
+                    ? (isRainSoundEnabled ? 'Disable rain sound' : 'Enable rain sound')
+                    : (isFireplaceSoundEnabled ? 'Disable fireplace sound' : 'Enable fireplace sound')}
                 title={isForestScene
                   ? (isForestSoundEnabled ? 'Disable forest sound' : 'Enable forest sound')
-                  : (isRainSoundEnabled ? 'Disable rain sound' : 'Enable rain sound')}
+                  : isRainScene
+                    ? (isRainSoundEnabled ? 'Disable rain sound' : 'Enable rain sound')
+                    : (isFireplaceSoundEnabled ? 'Disable fireplace sound' : 'Enable fireplace sound')}
                 onClick={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
@@ -5067,11 +5187,15 @@ function App() {
                     void toggleForestSound();
                     return;
                   }
-                  void toggleRainSound();
+                  if (isRainScene) {
+                    void toggleRainSound();
+                    return;
+                  }
+                  void toggleFireplaceSound();
                 }}
               >
                 <span className="scene-sound-toggle-icon" aria-hidden="true">
-                  {(isForestScene && isForestSoundEnabled) || (isRainScene && isRainSoundEnabled) ? '🔊' : '🔈'}
+                  {(isForestScene && isForestSoundEnabled) || (isRainScene && isRainSoundEnabled) || (isFireplaceScene && isFireplaceSoundEnabled) ? '🔊' : '🔈'}
                 </span>
               </button>
             )}

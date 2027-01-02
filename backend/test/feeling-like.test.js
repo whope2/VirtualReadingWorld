@@ -78,6 +78,27 @@ process.env.DB_TYPE = 'sqlite';
     const cafeScene = await request('/profile/feeling-test', 'PUT', { backgroundScene: 'cafe' });
     assert.equal(cafeScene.data.backgroundScene, 'cafe');
     assert.equal((await request('/profile/feeling-test')).data.backgroundScene, 'cafe');
+    const fireplaceScene = await request('/profile/feeling-test', 'PUT', { backgroundScene: 'fireplace' });
+    assert.equal(fireplaceScene.data.backgroundScene, 'fireplace');
+    assert.equal((await request('/profile/feeling-test')).data.backgroundScene, 'fireplace');
+    const customSceneImageData = 'data:image/jpeg;base64,ZmFrZS1jdXN0b20tc2NlbmU=';
+    const customScene = await request('/profile/feeling-test', 'PUT', {
+      backgroundScene: 'custom',
+      customSceneImageData,
+    });
+    assert.equal(customScene.data.backgroundScene, 'custom');
+    assert.equal(customScene.data.customSceneImageData, customSceneImageData);
+    const reloadedCustomScene = await request('/profile/feeling-test');
+    assert.equal(reloadedCustomScene.data.backgroundScene, 'custom');
+    assert.equal(reloadedCustomScene.data.customSceneImageData, customSceneImageData);
+    const clearedCustomScene = await request('/profile/feeling-test', 'PUT', {
+      backgroundScene: 'ocean-beach',
+      customSceneImageData: '',
+    });
+    assert.equal(clearedCustomScene.data.backgroundScene, 'ocean-beach');
+    assert.equal(clearedCustomScene.data.customSceneImageData, '');
+    const reloadedClearedCustomScene = await request('/profile/feeling-test');
+    assert.equal(reloadedClearedCustomScene.data.customSceneImageData, '');
     const checkRevalidation = async (endpoint, change) => {
       const initial = await fetch(`${base}${endpoint}`);
       assert.equal(initial.status, 200);
@@ -105,7 +126,7 @@ process.env.DB_TYPE = 'sqlite';
     const diagnostics = await request('/admin/diagnostics');
     const diagnosticReader = diagnostics.data.readers.find((entry) => entry.username === 'feeling-test');
     assert.ok(diagnosticReader);
-    assert.equal(diagnosticReader.backgroundScene, 'cafe');
+    assert.equal(diagnosticReader.backgroundScene, 'ocean-beach');
     assert.ok(diagnostics.data.forumPosts.some((entry) => entry.text === 'Cache test'));
     const savedRecommendations = await request('/profile/feeling-test', 'PUT', {
       recommendations: [{

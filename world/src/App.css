@@ -236,6 +236,11 @@ header .app-byline {
   backdrop-filter: blur(14px);
 }
 
+.scene-picker-option-wrapper {
+  position: relative;
+  min-width: 0;
+}
+
 .scene-picker-option {
   display: flex;
   align-items: flex-end;
@@ -243,6 +248,7 @@ header .app-byline {
   gap: 4px;
   min-width: 0;
   min-height: 58px;
+  width: 100%;
   padding: 8px;
   border: 2px solid transparent;
   border-radius: 6px;
@@ -256,6 +262,40 @@ header .app-byline {
   cursor: pointer;
 }
 
+.scene-picker-option-custom {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-end;
+}
+
+.scene-picker-option-custom span {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.scene-picker-delete-photo {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  z-index: 2;
+  display: grid;
+  width: 25px;
+  height: 25px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #9a2f2f;
+  font-size: 0.8rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.scene-picker-delete-photo:hover:not(:disabled) {
+  background: transparent;
+}
+
 .scene-picker-option-active {
   border-color: #fff;
   box-shadow: 0 0 0 2px #1f6b5b;
@@ -266,6 +306,11 @@ header .app-byline {
 .scene-picker-option:focus-visible {
   outline: 3px solid #f3cf72;
   outline-offset: 3px;
+}
+
+.scene-picker-delete-photo:focus-visible {
+  outline: 3px solid #f3cf72;
+  outline-offset: 2px;
 }
 
 .scene-shell-immersive {
